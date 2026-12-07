@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches AppColors.backgroundDeep so the window behind Flutter never flashes. -->
+    <color name="background_deep">#070B15</color>
+</resources>

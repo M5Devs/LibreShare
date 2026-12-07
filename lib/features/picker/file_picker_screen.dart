@@ -45,6 +45,36 @@ class PickableItem {
       );
 }
 
+/// How the Music tab buckets its songs.
+enum MusicGrouping { all, artist, album }
+
+/// Parent folder name, used as the album / folder bucket for media.
+String _parentFolder(String path, String fallback) {
+  final parts = path.split('/').where((part) => part.isNotEmpty).toList();
+  return parts.length >= 2 ? parts[parts.length - 2] : fallback;
+}
+
+/// Grandparent folder name, which is where `/Music/<artist>/<album>/x.mp3`
+/// keeps the artist.
+String _grandparentFolder(String path, String fallback) {
+  final parts = path.split('/').where((part) => part.isNotEmpty).toList();
+  return parts.length >= 3 ? parts[parts.length - 3] : fallback;
+}
+
+/// Buckets [items] by [keyOf], keeping the group names in alphabetical order so
+/// the sections do not jump around between scans.
+Map<String, List<PickableItem>> _groupItems(
+  List<PickableItem> items,
+  String Function(PickableItem) keyOf,
+) {
+  final buckets = <String, List<PickableItem>>{};
+  for (final item in items) {
+    buckets.putIfAbsent(keyOf(item), () => <PickableItem>[]).add(item);
+  }
+  final keys = buckets.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  return {for (final key in keys) key: buckets[key]!};
+}
+
 class FilePickerScreen extends StatefulWidget {
   const FilePickerScreen({
     super.key,
@@ -82,6 +112,13 @@ class _FilePickerScreenState extends State<FilePickerScreen>
   List<MediaItem> _storedApks = const [];
   bool _loading = true;
   bool _storedApksOnly = false;
+
+  /// Thumbnail grid vs. one-row-per-file list. Session only; the picker is a
+  /// short-lived screen, so there is nothing worth persisting.
+  bool _isGridView = true;
+  bool _groupPhotos = true;
+  bool _groupVideos = true;
+  MusicGrouping _musicGrouping = MusicGrouping.album;
 
   final Set<String> _selectedPaths = {};
   final Map<String, PickableItem> _selectedItems = {};
@@ -204,6 +241,16 @@ class _FilePickerScreenState extends State<FilePickerScreen>
           'Send Files',
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
+        actions: [
+          IconButton(
+            icon: Icon(
+              _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              color: AppColors.textSecondary,
+            ),
+            onPressed: () => setState(() => _isGridView = !_isGridView),
+            tooltip: _isGridView ? 'List view' : 'Grid view',
+          ),
+        ],
         bottom: TabBar(
           controller: _tabs,
           isScrollable: true,
@@ -233,20 +280,45 @@ class _FilePickerScreenState extends State<FilePickerScreen>
                         selectedPaths: _selectedPaths,
                         onToggle: _toggle,
                       ),
-                      _MediaGridTab(
+                      _GroupedMediaTab(
                         items: _photoItems,
                         selectedPaths: _selectedPaths,
                         onToggle: _toggle,
+                        isGrid: _isGridView,
+                        grouped: _groupPhotos,
+                        groupKeyOf: (item) => _parentFolder(item.path, 'Photos'),
+                        groupLabel: 'albums',
+                        groupIcon: Icons.photo_library_rounded,
+                        onGroupingChanged: (value) =>
+                            setState(() => _groupPhotos = value),
+                        emptyIcon: Icons.image_not_supported_rounded,
+                        emptyTitle: 'No photos yet',
+                        emptySubtitle:
+                            'Photos found on this device will appear here.',
                       ),
-                      _MediaGridTab(
+                      _GroupedMediaTab(
                         items: _videoItems,
                         selectedPaths: _selectedPaths,
                         onToggle: _toggle,
+                        isGrid: _isGridView,
+                        grouped: _groupVideos,
+                        groupKeyOf: (item) => _parentFolder(item.path, 'Videos'),
+                        groupLabel: 'folders',
+                        groupIcon: Icons.video_library_rounded,
+                        onGroupingChanged: (value) =>
+                            setState(() => _groupVideos = value),
+                        emptyIcon: Icons.videocam_off_rounded,
+                        emptyTitle: 'No videos yet',
+                        emptySubtitle:
+                            'Videos found on this device will appear here.',
                       ),
-                      _MediaListTab(
+                      _MusicTab(
                         items: _musicItems,
                         selectedPaths: _selectedPaths,
                         onToggle: _toggle,
+                        grouping: _musicGrouping,
+                        onGroupingChanged: (value) =>
+                            setState(() => _musicGrouping = value),
                       ),
                       _MediaListTab(
                         items: _documentItems,
@@ -427,29 +499,397 @@ class _AppIcon extends StatelessWidget {
   }
 }
 
+/// Thumbnail grid for media. Falls back to rows when the picker is in list
+/// mode, so every category honours the toolbar toggle.
 class _MediaGridTab extends StatelessWidget {
   const _MediaGridTab({
     required this.items,
     required this.selectedPaths,
     required this.onToggle,
+    this.isGrid = true,
+  });
+
+  final List<PickableItem> items;
+  final Set<String> selectedPaths;
+  final void Function(PickableItem) onToggle;
+  final bool isGrid;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isGrid) {
+      return _PickableColumn(
+        items: items,
+        selectedPaths: selectedPaths,
+        onToggle: onToggle,
+      );
+    }
+    return _PickableGrid(
+      items: items,
+      selectedPaths: selectedPaths,
+      onToggle: onToggle,
+    );
+  }
+}
+
+/// Photos or videos, optionally split into one section per folder/album.
+class _GroupedMediaTab extends StatelessWidget {
+  const _GroupedMediaTab({
+    required this.items,
+    required this.selectedPaths,
+    required this.onToggle,
+    required this.isGrid,
+    required this.grouped,
+    required this.groupKeyOf,
+    required this.groupLabel,
+    required this.groupIcon,
+    required this.onGroupingChanged,
+    required this.emptyIcon,
+    required this.emptyTitle,
+    required this.emptySubtitle,
+  });
+
+  final List<PickableItem> items;
+  final Set<String> selectedPaths;
+  final void Function(PickableItem) onToggle;
+  final bool isGrid;
+  final bool grouped;
+  final String Function(PickableItem) groupKeyOf;
+  final String groupLabel;
+  final IconData groupIcon;
+  final ValueChanged<bool> onGroupingChanged;
+  final IconData emptyIcon;
+  final String emptyTitle;
+  final String emptySubtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) {
+      return EmptyState(
+        icon: emptyIcon,
+        title: emptyTitle,
+        subtitle: emptySubtitle,
+      );
+    }
+
+    final groups = _groupItems(items, groupKeyOf);
+
+    return Column(
+      children: [
+        _GroupingSwitchRow(
+          icon: groupIcon,
+          label: 'Group by $groupLabel',
+          groupCount: groups.length,
+          grouped: grouped,
+          onChanged: onGroupingChanged,
+        ),
+        Expanded(
+          child: grouped
+              ? ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  itemCount: groups.length,
+                  itemBuilder: (context, i) {
+                    final entry = groups.entries.elementAt(i);
+                    return _GroupExpansionTile(
+                      title: entry.key,
+                      count: entry.value.length,
+                      icon: groupIcon,
+                      child: isGrid
+                          ? _PickableGrid(
+                              items: entry.value,
+                              selectedPaths: selectedPaths,
+                              onToggle: onToggle,
+                              shrinkWrap: true,
+                            )
+                          : _PickableColumn(
+                              items: entry.value,
+                              selectedPaths: selectedPaths,
+                              onToggle: onToggle,
+                              shrinkWrap: true,
+                            ),
+                    );
+                  },
+                )
+              : _MediaGridTab(
+                  items: items,
+                  selectedPaths: selectedPaths,
+                  onToggle: onToggle,
+                  isGrid: isGrid,
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Music, bucketed by artist, album, or not at all.
+class _MusicTab extends StatelessWidget {
+  const _MusicTab({
+    required this.items,
+    required this.selectedPaths,
+    required this.onToggle,
+    required this.grouping,
+    required this.onGroupingChanged,
+  });
+
+  final List<PickableItem> items;
+  final Set<String> selectedPaths;
+  final void Function(PickableItem) onToggle;
+  final MusicGrouping grouping;
+  final ValueChanged<MusicGrouping> onGroupingChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) {
+      return const EmptyState(
+        icon: Icons.music_off_rounded,
+        title: 'No music yet',
+        subtitle: 'Audio files found on this device will appear here.',
+      );
+    }
+
+    if (grouping == MusicGrouping.all) {
+      return Column(
+        children: [
+          _MusicGroupingSelector(
+            grouping: grouping,
+            onChanged: onGroupingChanged,
+          ),
+          Expanded(
+            child: _PickableColumn(
+              items: items,
+              selectedPaths: selectedPaths,
+              onToggle: onToggle,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final groups = _groupItems(
+      items,
+      (item) => grouping == MusicGrouping.artist
+          ? _grandparentFolder(item.path, 'Unknown artist')
+          : _parentFolder(item.path, 'Unknown album'),
+    );
+
+    return Column(
+      children: [
+        _MusicGroupingSelector(
+          grouping: grouping,
+          onChanged: onGroupingChanged,
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            itemCount: groups.length,
+            itemBuilder: (context, i) {
+              final entry = groups.entries.elementAt(i);
+              return _GroupExpansionTile(
+                title: entry.key,
+                count: entry.value.length,
+                icon: Icons.album_rounded,
+                countLabel: 'songs',
+                child: _PickableColumn(
+                  items: entry.value,
+                  selectedPaths: selectedPaths,
+                  onToggle: onToggle,
+                  shrinkWrap: true,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// "All | Artist | Album" for the Music tab.
+class _MusicGroupingSelector extends StatelessWidget {
+  const _MusicGroupingSelector({
+    required this.grouping,
+    required this.onChanged,
+  });
+
+  final MusicGrouping grouping;
+  final ValueChanged<MusicGrouping> onChanged;
+
+  static const _labels = {
+    MusicGrouping.all: 'All',
+    MusicGrouping.artist: 'Artist',
+    MusicGrouping.album: 'Album',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Row(
+        children: [
+          for (final entry in _labels.entries)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: TextButton(
+                onPressed: () => onChanged(entry.key),
+                style: TextButton.styleFrom(
+                  foregroundColor: entry.key == grouping
+                      ? AppColors.primary
+                      : AppColors.textMuted,
+                  backgroundColor: entry.key == grouping
+                      ? AppColors.primary.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: entry.key == grouping
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Group by albums  ·  4 groups  [switch]".
+class _GroupingSwitchRow extends StatelessWidget {
+  const _GroupingSwitchRow({
+    required this.icon,
+    required this.label,
+    required this.groupCount,
+    required this.grouped,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String label;
+  final int groupCount;
+  final bool grouped;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: AppColors.textMuted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Text(
+            '$groupCount groups',
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+          ),
+          Switch(
+            value: grouped,
+            onChanged: onChanged,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One collapsible section: folder name, item count, and its contents.
+class _GroupExpansionTile extends StatelessWidget {
+  const _GroupExpansionTile({
+    required this.title,
+    required this.count,
+    required this.icon,
+    required this.child,
+    this.countLabel = 'items',
+  });
+
+  final String title;
+  final int count;
+  final IconData icon;
+  final Widget child;
+  final String countLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: ExpansionTile(
+        // Open by default: the user came here to pick files, not to browse
+        // folder names.
+        initiallyExpanded: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+        iconColor: AppColors.textSecondary,
+        collapsedIconColor: AppColors.textMuted,
+        leading: Icon(icon, size: 20, color: AppColors.accent),
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        subtitle: Text(
+          '$count $countLabel',
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+        ),
+        children: [child],
+      ),
+    );
+  }
+}
+
+/// Thumbnail tiles, three across.
+class _PickableGrid extends StatelessWidget {
+  const _PickableGrid({
+    required this.items,
+    required this.selectedPaths,
+    required this.onToggle,
+    this.shrinkWrap = false,
   });
 
   final List<PickableItem> items;
   final Set<String> selectedPaths;
   final void Function(PickableItem) onToggle;
 
+  /// True inside an expansion tile, where the outer list owns the scrolling.
+  final bool shrinkWrap;
+
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return const EmptyState(
-        icon: Icons.image_not_supported_rounded,
-        title: 'Nothing here yet',
-        subtitle: 'Media found on this device will appear here.',
-      );
-    }
-
     return GridView.builder(
-      padding: const EdgeInsets.all(12),
+      shrinkWrap: shrinkWrap,
+      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      padding: shrinkWrap ? EdgeInsets.zero : const EdgeInsets.all(12),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
         crossAxisSpacing: 8,
@@ -520,6 +960,55 @@ class _MediaGridTab extends StatelessWidget {
               ],
             ),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// One row per file, with a thumbnail or a category icon.
+class _PickableColumn extends StatelessWidget {
+  const _PickableColumn({
+    required this.items,
+    required this.selectedPaths,
+    required this.onToggle,
+    this.shrinkWrap = false,
+  });
+
+  final List<PickableItem> items;
+  final Set<String> selectedPaths;
+  final void Function(PickableItem) onToggle;
+  final bool shrinkWrap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.separated(
+      shrinkWrap: shrinkWrap,
+      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      padding: shrinkWrap ? EdgeInsets.zero : const EdgeInsets.all(12),
+      itemCount: items.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, i) {
+        final item = items[i];
+        final hasThumb = item.category == 'Images' || item.category == 'Videos';
+        return _SelectableRow(
+          item: item,
+          selected: selectedPaths.contains(item.path),
+          onToggle: () => onToggle(item),
+          leading: hasThumb
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: _Thumbnail(
+                      path: item.path,
+                      category: item.category,
+                      contentUri: item.contentUri,
+                    ),
+                  ),
+                )
+              : CategoryAvatar(category: item.category),
         );
       },
     );

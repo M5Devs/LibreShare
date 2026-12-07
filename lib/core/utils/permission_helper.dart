@@ -219,6 +219,36 @@ class PermissionHelper {
     return false;
   }
 
+  /// Requests "All files access" on Android 11+.
+  ///
+  /// MediaStore covers photos, videos and music, but the picker also walks
+  /// Downloads/ and Documents/ for APKs and documents, which no scoped
+  /// permission can reach. Below API 30 the legacy storage grant is enough, so
+  /// this is a no-op there.
+  static Future<bool> requestFullStoragePermission(BuildContext context) async {
+    if (!_isAndroid) return true;
+
+    final sdkInt = await _androidSdkVersion;
+    if (sdkInt < 30) return true;
+
+    var status = await _checkPermission(Permission.manageExternalStorage);
+    if (status.isDenied) {
+      status = await _requestPermission(Permission.manageExternalStorage);
+    }
+    if (status.isGranted) return true;
+
+    if (status.isPermanentlyDenied && context.mounted) {
+      await _showPermanentlyDeniedDialog(
+        context,
+        title: 'Full Storage Access',
+        message:
+            'LibreShare needs full storage access to find and share APK files. '
+            'Please enable "All files access" in Settings.',
+      );
+    }
+    return false;
+  }
+
   /// Request camera permission for QR scanning.
   static Future<bool> requestCameraPermissions(BuildContext context) async {
     var status = await _checkPermission(Permission.camera);

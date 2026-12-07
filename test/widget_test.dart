@@ -22,6 +22,8 @@ import 'package:libreshare/features/picker/media_catalog.dart';
 import 'package:libreshare/features/radar/qr_scanner_sheet.dart';
 import 'package:libreshare/features/radar/receive_screen.dart';
 import 'package:libreshare/features/session/transfer_session_screen.dart';
+import 'package:libreshare/features/splash/splash_screen.dart';
+import 'package:libreshare/main.dart';
 import 'package:libreshare/state/share_controller.dart';
 import 'package:libreshare/state/share_scope.dart';
 import 'package:libreshare/theme/app_theme.dart';
@@ -86,6 +88,16 @@ Widget wrap(
       navigatorObservers: observer == null ? const [] : [observer],
     ),
   );
+}
+
+/// Runs the splash reveal to completion without `pumpAndSettle`, which the
+/// radar's repeating ring animation would hang on once home is on screen.
+Future<void> finishSplash(WidgetTester tester) async {
+  const slack = Duration(milliseconds: 50);
+  await tester.pump(SplashScreen.revealDuration + slack);
+  await tester.pump(SplashScreen.holdDuration + slack);
+  await tester.pump();
+  await tester.pump();
 }
 
 /// Gives the test window enough height that list content is laid out.
@@ -385,6 +397,180 @@ void main() {
 
     expect(find.text('telegram.apk'), findsOneWidget);
     expect(find.text('No stored APKs found'), findsNothing);
+
+    controller.dispose();
+  });
+
+
+  testWidgets('Splash reveals the logo and hands off when it is done',
+      (tester) async {
+    await useTallWindow(tester);
+    final controller = buildController();
+    var ready = false;
+
+    await tester.pumpWidget(wrap(
+      controller,
+      SplashScreen(onReady: () => ready = true),
+    ));
+    await tester.pump();
+
+    expect(find.text('LibreShare'), findsOneWidget);
+    expect(find.text('Free your files'), findsOneWidget);
+    expect(find.byIcon(Icons.wifi_tethering_rounded), findsOneWidget);
+
+    // Still holding while the reveal plays.
+    await tester.pump(SplashScreen.revealDuration);
+    expect(ready, isFalse);
+
+    await finishSplash(tester);
+    expect(ready, isTrue);
+
+    controller.dispose();
+  });
+
+  testWidgets('The app boots on the splash and lands on the radar home',
+      (tester) async {
+    await useTallWindow(tester);
+    final controller = buildController();
+
+    // The injected controller also skips the permission warm-up.
+    await tester.pumpWidget(LibreShareApp(controllerOverride: controller));
+    await tester.pump();
+
+    expect(find.byType(SplashScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+
+    await finishSplash(tester);
+    // Let the pushReplacement transition play out and drop the old route.
+    await tester.pump(const Duration(milliseconds: 1500));
+
+    // No pumpAndSettle: the radar ring animation repeats forever. Exactly one
+    // home screen also proves the splash did not leave a copy underneath.
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(SplashScreen), findsNothing);
+
+    controller.dispose();
+  });
+
+  test('The route table exposes the splash route', () {
+    expect(AppRoutes.map().keys, contains(AppRoutes.splash));
+    expect(AppRoutes.splash, '/splash');
+  });
+
+  testWidgets('Photos group by album and the toolbar toggles grid and list',
+      (tester) async {
+    await useTallWindow(tester);
+    final controller = buildController();
+    final library = MediaLibrary(
+      photos: const [
+        MediaItem(path: '/sdcard/DCIM/Camera/a.jpg', name: 'a.jpg', sizeBytes: 1024),
+        MediaItem(path: '/sdcard/DCIM/Camera/b.jpg', name: 'b.jpg', sizeBytes: 2048),
+        MediaItem(path: '/sdcard/Pictures/Screenshots/c.png', name: 'c.png', sizeBytes: 4096),
+      ],
+      videos: const [],
+      music: const [],
+      documents: const [],
+    );
+
+    await tester.pumpWidget(wrap(
+      controller,
+      FilePickerScreen(
+        libraryLoader: () async => library,
+        appLoader: noApps,
+        apkLoader: noApks,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Photos 📸'));
+    await tester.pumpAndSettle();
+
+    // One section per parent folder, with the album name and its count.
+    expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('Screenshots'), findsOneWidget);
+    expect(find.text('2 items'), findsOneWidget);
+    expect(find.text('1 items'), findsOneWidget);
+    expect(find.text('Group by albums'), findsOneWidget);
+
+    // Grid is the default.
+    expect(find.byType(GridView), findsWidgets);
+
+    await tester.tap(find.byIcon(Icons.view_list_rounded));
+    await tester.pumpAndSettle();
+
+    // List mode replaces every grid with rows and swaps the icon.
+    expect(find.byType(GridView), findsNothing);
+    expect(find.byIcon(Icons.grid_view_rounded), findsOneWidget);
+    expect(find.text('a.jpg'), findsOneWidget);
+
+    // Turning grouping off flattens the sections away.
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('Camera'), findsNothing);
+    expect(find.text('a.jpg'), findsOneWidget);
+    expect(find.text('c.png'), findsOneWidget);
+
+    controller.dispose();
+  });
+
+  testWidgets('Music groups by album and can switch to artist', (tester) async {
+    await useTallWindow(tester);
+    final controller = buildController();
+    final library = MediaLibrary(
+      photos: const [],
+      videos: const [],
+      music: const [
+        MediaItem(
+          path: '/sdcard/Music/Daft Punk/Discovery/one.mp3',
+          name: 'one.mp3',
+          sizeBytes: 1024,
+        ),
+        MediaItem(
+          path: '/sdcard/Music/Daft Punk/Discovery/two.mp3',
+          name: 'two.mp3',
+          sizeBytes: 2048,
+        ),
+        MediaItem(
+          path: '/sdcard/Music/Justice/Cross/three.mp3',
+          name: 'three.mp3',
+          sizeBytes: 4096,
+        ),
+      ],
+      documents: const [],
+    );
+
+    await tester.pumpWidget(wrap(
+      controller,
+      FilePickerScreen(
+        libraryLoader: () async => library,
+        appLoader: noApps,
+        apkLoader: noApks,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Music 🎵'));
+    await tester.pumpAndSettle();
+
+    // Album is the default bucket, rendered as expansion tiles.
+    expect(find.byType(ExpansionTile), findsNWidgets(2));
+    expect(find.text('Discovery'), findsOneWidget);
+    expect(find.text('Cross'), findsOneWidget);
+    expect(find.text('2 songs'), findsOneWidget);
+    expect(find.text('one.mp3'), findsOneWidget);
+
+    await tester.tap(find.text('Artist'));
+    await tester.pumpAndSettle();
+    expect(find.text('Daft Punk'), findsOneWidget);
+    expect(find.text('Justice'), findsOneWidget);
+    expect(find.text('Discovery'), findsNothing);
+
+    // "All" drops the grouping entirely.
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpansionTile), findsNothing);
+    expect(find.text('one.mp3'), findsOneWidget);
+    expect(find.text('three.mp3'), findsOneWidget);
 
     controller.dispose();
   });

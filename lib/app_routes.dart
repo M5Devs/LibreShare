@@ -7,11 +7,13 @@ import '../features/home/home_screen.dart';
 import '../features/picker/file_picker_screen.dart';
 import '../features/radar/receive_screen.dart';
 import '../features/session/transfer_session_screen.dart';
+import '../features/splash/splash_screen.dart';
 
 /// Central route table for the redesigned navigation architecture.
 class AppRoutes {
   AppRoutes._();
 
+  static const String splash = '/splash';
   static const String home = '/';
   static const String picker = '/picker';
   static const String receive = '/receive';
@@ -22,6 +24,12 @@ class AppRoutes {
 
   static Map<String, WidgetBuilder> map() {
     return {
+      // The splash owns the hand-off to home so the animation finishes before
+      // the radar starts building.
+      splash: (context) => SplashScreen(
+            onReady: () =>
+                Navigator.of(context).pushReplacementNamed(home),
+          ),
       home: (_) => const HomeScreen(),
       picker: (_) => const FilePickerScreen(),
       receive: (_) => const ReceiveScreen(),
