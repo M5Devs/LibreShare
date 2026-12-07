@@ -1,12 +1,16 @@
 package com.m5dev.libreshare
 
+import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.wifi.WifiManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var multicastLock: WifiManager.MulticastLock? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -100,6 +104,17 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(messenger, "com.m5dev.libreshare/multicast").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "acquire" -> acquireMulticastLock(result)
+                "release" -> {
+                    releaseMulticastLock()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         EventChannel(messenger, "com.m5dev.libreshare/events").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -114,7 +129,44 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         NativeEvents.sink = null
+        releaseMulticastLock()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    /**
+     * Holds the WiFi multicast lock while a room is open.
+     *
+     * Android filters inbound multicast packets for battery reasons, so without
+     * this lock mDNS responses never reach the socket and discovery silently
+     * finds nothing. Reference counting is off because one room holds one lock.
+     */
+    private fun acquireMulticastLock(result: MethodChannel.Result) {
+        try {
+            if (multicastLock == null) {
+                val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                multicastLock = wifi.createMulticastLock("libreshare_mdns").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("MULTICAST_ERROR", e.message, null)
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            multicastLock?.release()
+        } catch (e: Exception) {
+            android.util.Log.w("LibreShare", "Cannot release multicast lock: ${e.message}")
+        }
+        multicastLock = null
+    }
+
+    override fun onDestroy() {
+        releaseMulticastLock()
+        super.onDestroy()
     }
 
     /**

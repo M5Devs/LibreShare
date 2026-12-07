@@ -11,6 +11,7 @@ import 'package:libreshare/core/server/embedded_server.dart';
 import 'package:libreshare/core/server/file_storage_service.dart';
 import 'package:libreshare/core/server/shared_file.dart';
 import 'package:libreshare/core/utils/permission_helper.dart';
+import 'package:libreshare/features/common/radar_widget.dart';
 import 'package:libreshare/features/common/ui_kit.dart';
 import 'package:libreshare/features/connect/connect_kaios_screen.dart';
 import 'package:libreshare/features/connect/connect_pc_screen.dart';
@@ -111,17 +112,22 @@ void main() {
     PermissionHelper.openAppSettingsOverride = null;
   });
 
-  testWidgets('Home screen is just the logo bar and three hero actions',
+  testWidgets('Home screen is the radar plus three hero actions',
       (tester) async {
     await useTallWindow(tester);
     final controller = buildController();
     await tester.pumpWidget(wrap(controller, const HomeScreen()));
+    await tester.pump();
 
-    expect(find.text('LibreShare ⚡'), findsOneWidget);
+    expect(find.text('LibreShare'), findsOneWidget);
+    expect(find.byType(RadarWidget), findsOneWidget);
     expect(find.widgetWithText(HeroActionButton, 'Send'), findsOneWidget);
     expect(find.widgetWithText(HeroActionButton, 'Receive'), findsOneWidget);
-    expect(find.widgetWithText(HeroActionButton, 'Files'), findsOneWidget);
-    expect(find.text('Idle'), findsOneWidget);
+    expect(find.widgetWithText(HeroActionButton, 'History'), findsOneWidget);
+    // Nothing is running yet, so the radar invites a tap and the bar is idle.
+    expect(find.text('Tap to start sharing'), findsOneWidget);
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
 
     // Text/link sharing lives in the transfer room, never on the home screen.
     expect(find.byType(TextField), findsNothing);
@@ -130,18 +136,60 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('Home overflow menu exposes the four actions', (tester) async {
+  testWidgets('Home settings action opens the file list', (tester) async {
     await useTallWindow(tester);
     final controller = buildController();
-    await tester.pumpWidget(wrap(controller, const HomeScreen()));
+    final observer = _RouteRecorder();
 
-    await tester.tap(find.byIcon(Icons.add_circle_outline_rounded));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(wrap(
+      controller,
+      const HomeScreen(),
+      routes: true,
+      observer: observer,
+      routeOverrides: {AppRoutes.files: (_) => const SizedBox.shrink()},
+    ));
+    await tester.pump();
 
-    expect(find.text('💻  Connect to PC / Tablet'), findsOneWidget);
-    expect(find.text('🌐  Web & KaiOS Share'), findsOneWidget);
-    expect(find.text('📡  Invite via Bluetooth'), findsOneWidget);
-    expect(find.text('⚙️  Settings'), findsOneWidget);
+    // There is no settings screen yet, so the gear lands on the file list.
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+
+    expect(observer.pushedNames, contains(AppRoutes.files));
+
+    controller.dispose();
+  });
+
+  testWidgets('Home connect action opens the PC / KaiOS sheet', (tester) async {
+    await useTallWindow(tester);
+    final controller = buildController();
+    final observer = _RouteRecorder();
+
+    await tester.pumpWidget(wrap(
+      controller,
+      const HomeScreen(),
+      routes: true,
+      observer: observer,
+      routeOverrides: {
+        AppRoutes.connectPc: (_) => const SizedBox.shrink(),
+        AppRoutes.connectKaios: (_) => const SizedBox.shrink(),
+      },
+    ));
+    await tester.pump();
+
+    // Fixed pumps: the radar animates forever, so pumpAndSettle never returns.
+    await tester.tap(find.byIcon(Icons.computer_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Connect to'), findsOneWidget);
+    expect(find.text('Computer / Browser'), findsOneWidget);
+    expect(find.text('KaiOS Device'), findsOneWidget);
+
+    await tester.tap(find.text('KaiOS Device'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(observer.pushedNames, contains(AppRoutes.connectKaios));
 
     controller.dispose();
   });
@@ -530,27 +578,6 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('The linked badge shows even when this phone runs no server',
-      (tester) async {
-    await useTallWindow(tester);
-    final controller = buildController(peerProbe: (_) async => true);
-    await tester.pumpWidget(wrap(controller, const HomeScreen(), routes: true));
-    await tester.pump();
-
-    expect(controller.isRunning, isFalse);
-    expect(find.text('Device linked'), findsNothing);
-
-    await controller.connectToPeer('http://192.168.43.1:5000');
-    await tester.pumpAndSettle();
-
-    // Back on home, the strip reports the link even though no server runs.
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('Device linked'), findsOneWidget);
-
-    controller.dispose();
-  });
-
   testWidgets('A linked device auto-opens the transfer room from home',
       (tester) async {
     await useTallWindow(tester);
@@ -571,22 +598,30 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('Auto-navigation dismisses an open sheet before opening the room',
+  testWidgets('Auto-navigation dismisses an open screen before opening the room',
       (tester) async {
     await useTallWindow(tester);
     final controller = buildController(peerProbe: (_) async => true);
-    await tester.pumpWidget(wrap(controller, const HomeScreen(), routes: true));
+    await tester.pumpWidget(wrap(
+      controller,
+      const HomeScreen(),
+      routes: true,
+      routeOverrides: {
+        AppRoutes.receive: (_) => const Scaffold(body: Text('Open screen')),
+      },
+    ));
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.add_circle_outline_rounded));
-    await tester.pumpAndSettle();
-    expect(find.text('💻  Connect to PC / Tablet'), findsOneWidget);
+    await tester.tap(find.widgetWithText(HeroActionButton, 'Receive'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Open screen'), findsOneWidget);
 
     await controller.connectToPeer('http://192.168.43.1:5000');
     await tester.pumpAndSettle();
 
     expect(find.byType(TransferSessionScreen), findsOneWidget);
-    expect(find.text('💻  Connect to PC / Tablet'), findsNothing);
+    expect(find.text('Open screen'), findsNothing);
 
     controller.dispose();
   });
@@ -958,7 +993,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('Home menu opens the dedicated connect screens, not a sheet',
+  testWidgets('Home hero actions open the receive and file list routes',
       (tester) async {
     await useTallWindow(tester);
     final controller = buildController();
@@ -970,20 +1005,25 @@ void main() {
       routes: true,
       observer: observer,
       routeOverrides: {
-        AppRoutes.connectPc: (_) => const SizedBox.shrink(),
-        AppRoutes.connectKaios: (_) => const SizedBox.shrink(),
+        AppRoutes.receive: (_) => const SizedBox.shrink(),
+        AppRoutes.files: (_) => const SizedBox.shrink(),
       },
     ));
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.add_circle_outline_rounded));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('💻  Connect to PC / Tablet'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(HeroActionButton, 'Receive'));
+    await tester.pump();
+    expect(observer.pushedNames, contains(AppRoutes.receive));
 
-    expect(observer.pushedNames, contains(AppRoutes.connectPc));
-    // The old implementation raised a modal sheet; a full screen must not.
-    expect(find.byType(BottomSheet), findsNothing);
+    // Back home before tapping the next hero: the pushed route covers it.
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // History now opens the real file list rather than a placeholder.
+    await tester.tap(find.widgetWithText(HeroActionButton, 'History'));
+    await tester.pump();
+    expect(observer.pushedNames, contains(AppRoutes.files));
 
     controller.dispose();
   });

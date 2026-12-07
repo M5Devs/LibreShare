@@ -158,7 +158,8 @@ void main() {
     expect(file3.filePath, endsWith('/document (2).pdf'));
   });
 
-  test('chunked upload init, appendChunk offset validation, and completion', () async {
+  test('chunked upload accepts any in-range offset and completes on coverage',
+      () async {
     final filename = 'chunk_test_video.mp4';
     final chunk1 = utf8.encode('Chunk 1 Data. ');
     final chunk2 = utf8.encode('Chunk 2 Data.');
@@ -169,40 +170,49 @@ void main() {
 
     expect(await storageService.getUploadOffset(uploadIdOrFilename: uploadId), equals(0));
 
-    // Mismatched offset throws OffsetMismatchException
-    expect(
-      () => storageService.appendChunk(
-        uploadId: uploadId,
-        stream: Stream.value(chunk1),
-        totalBytes: totalBytes,
-        chunkOffset: 5,
-      ),
-      throwsA(isA<OffsetMismatchException>()),
-    );
+    // Only offsets outside the file are invalid now: parallel uploads land in
+    // any order, so a gap at the start is normal.
+    for (final offset in [totalBytes, totalBytes + 5]) {
+      expect(
+        () => storageService.appendChunk(
+          uploadId: uploadId,
+          stream: Stream.value(chunk1),
+          totalBytes: totalBytes,
+          chunkOffset: offset,
+        ),
+        throwsA(isA<OffsetMismatchException>()),
+        reason: 'offset $offset',
+      );
+    }
 
-    // First chunk
+    // The second chunk arrives first.
     final res1 = await storageService.appendChunk(
-      uploadId: uploadId,
-      stream: Stream.value(chunk1),
-      totalBytes: totalBytes,
-      chunkOffset: 0,
-    );
-
-    expect(res1['status'], equals('in_progress'));
-    expect(res1['offset'], equals(chunk1.length));
-    expect(await storageService.getUploadOffset(uploadIdOrFilename: uploadId), equals(chunk1.length));
-
-    // Second chunk
-    final res2 = await storageService.appendChunk(
       uploadId: uploadId,
       stream: Stream.value(chunk2),
       totalBytes: totalBytes,
       chunkOffset: chunk1.length,
     );
 
+    expect(res1['status'], equals('in_progress'));
+    // The resume point is the first gap, not the highest byte received.
+    expect(res1['offset'], equals(0));
+    expect(res1['receivedBytes'], equals(chunk2.length));
+    expect(await storageService.getUploadOffset(uploadIdOrFilename: uploadId), equals(0));
+
+    // The gap gets filled and the file is published.
+    final res2 = await storageService.appendChunk(
+      uploadId: uploadId,
+      stream: Stream.value(chunk1),
+      totalBytes: totalBytes,
+      chunkOffset: 0,
+    );
+
     expect(res2['status'], equals('completed'));
     expect(res2['file']['name'], equals(filename));
     expect(storageService.receivedFiles.length, equals(1));
+
+    final saved = storageService.receivedFiles.single;
+    expect(await File(saved.filePath).readAsBytes(), [...chunk1, ...chunk2]);
   });
 
   test('cancelUpload deletes .part file and resets state', () async {

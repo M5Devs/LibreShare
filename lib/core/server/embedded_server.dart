@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive_io.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:mime/mime.dart';
 import 'package:shelf/shelf.dart';
@@ -10,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'file_storage_service.dart';
 import 'session_manager.dart';
 import 'shared_file.dart';
+import 'zip_stream.dart';
 
 class EmbeddedServer {
   final int port;
@@ -63,6 +65,9 @@ class EmbeddedServer {
           content = await file.readAsString();
         }
       }
+    }
+    if (!kDebugMode) {
+      content = stripDevOnlyBlocks(content);
     }
     _cachedHtmlContent = content;
     return content;
@@ -308,59 +313,32 @@ class EmbeddedServer {
         );
       }
 
-      final tempDir = Directory.systemTemp;
-      final tempZipFile = File('${tempDir.path}/LibreShare_Files_${DateTime.now().microsecondsSinceEpoch}.zip');
-
-      final encoder = ZipFileEncoder();
-      encoder.create(tempZipFile.path, level: ZipFileEncoder.store);
-
+      final entries = <ZipStreamEntry>[];
       final addedNames = <String>{};
+      var totalBytes = 0;
 
       for (final sharedFile in sharedFiles) {
         final file = File(sharedFile.filePath);
-        if (await file.exists()) {
-          String entryName = sharedFile.name;
-          int counter = 1;
-
-          final dotIdx = entryName.lastIndexOf('.');
-          String base = dotIdx > 0 ? entryName.substring(0, dotIdx) : entryName;
-          String ext = dotIdx > 0 ? entryName.substring(dotIdx) : '';
-
-          while (addedNames.contains(entryName)) {
-            entryName = '$base ($counter)$ext';
-            counter++;
-          }
-          addedNames.add(entryName);
-
-          await encoder.addFile(file, entryName);
-        }
+        if (!await file.exists()) continue;
+        entries.add(ZipStreamEntry(
+          name: _uniqueEntryName(sharedFile.name, addedNames),
+          file: file,
+        ));
+        totalBytes += await file.length();
       }
 
-      await encoder.close();
+      final headers = <String, String>{
+        'content-type': 'application/zip',
+        'content-disposition': 'attachment; filename="LibreShare_Files.zip"',
+        'x-content-type-options': 'nosniff',
+      };
 
-      final stat = await tempZipFile.stat();
-
-      Stream<List<int>> streamWithCleanup() async* {
-        try {
-          yield* tempZipFile.openRead();
-        } finally {
-          try {
-            if (await tempZipFile.exists()) {
-              await tempZipFile.delete();
-            }
-          } catch (_) {}
-        }
+      // ZIP32 offsets cap the streamed archive at 4 GiB. Past that the
+      // ZIP64-capable encoder has to stage the archive on disk first.
+      if (totalBytes <= zip32Limit) {
+        return Response.ok(streamZip(entries), headers: headers);
       }
-
-      return Response.ok(
-        streamWithCleanup(),
-        headers: {
-          'content-type': 'application/zip',
-          'content-length': stat.size.toString(),
-          'content-disposition': 'attachment; filename="LibreShare_Files.zip"',
-          'x-content-type-options': 'nosniff',
-        },
-      );
+      return _downloadAllAsTempFile(entries, headers);
     });
 
     router.get('/api/download/<id>', (Request request, String id) async {
@@ -394,29 +372,34 @@ class EmbeddedServer {
       );
     });
 
-    router.get('/eruda.min.js', (Request request) async {
-      try {
-        String scriptContent = '';
+    // Eruda is a mobile debugging console. It must not be reachable in a
+    // release build, where it would only serve an attacker a tool to poke at
+    // the app.
+    if (kDebugMode) {
+      router.get('/eruda.min.js', (Request request) async {
         try {
-          scriptContent = await rootBundle.loadString('assets/web/eruda.min.js');
-        } catch (_) {}
-        if (scriptContent.isEmpty) {
-          final file = File('assets/web/eruda.min.js');
-          if (await file.exists()) {
-            scriptContent = await file.readAsString();
+          String scriptContent = '';
+          try {
+            scriptContent = await rootBundle.loadString('assets/web/eruda.min.js');
+          } catch (_) {}
+          if (scriptContent.isEmpty) {
+            final file = File('assets/web/eruda.min.js');
+            if (await file.exists()) {
+              scriptContent = await file.readAsString();
+            }
           }
+          if (scriptContent.isNotEmpty) {
+            return Response.ok(
+              scriptContent,
+              headers: {'content-type': 'application/javascript; charset=utf-8'},
+            );
+          }
+          return Response.notFound('eruda.min.js not found');
+        } catch (e) {
+          return Response.notFound('eruda.min.js not found');
         }
-        if (scriptContent.isNotEmpty) {
-          return Response.ok(
-            scriptContent,
-            headers: {'content-type': 'application/javascript; charset=utf-8'},
-          );
-        }
-        return Response.notFound('eruda.min.js not found');
-      } catch (e) {
-        return Response.notFound('eruda.min.js not found');
-      }
-    });
+      });
+    }
 
     router.post('/api/upload/init', (Request request) async {
       try {
@@ -693,6 +676,10 @@ class EmbeddedServer {
         .addMiddleware(authMiddleware())
         .addHandler(router.call);
 
+    // Sweep stale .part files *before* the first upload can start, so a
+    // resumed transfer's file is never deleted underneath it.
+    await storageService.initialize();
+
     try {
       _server = await io.serve(handler, InternetAddress.anyIPv4, port);
     } catch (e) {
@@ -715,5 +702,97 @@ class EmbeddedServer {
     } catch (_) {}
     await _server?.close(force: true);
     _server = null;
+  }
+
+  /// Disambiguates duplicate names inside one archive: `a.jpg`, `a (1).jpg`.
+  String _uniqueEntryName(String name, Set<String> used) {
+    var candidate = name;
+    final dotIdx = name.lastIndexOf('.');
+    final base = dotIdx > 0 ? name.substring(0, dotIdx) : name;
+    final ext = dotIdx > 0 ? name.substring(dotIdx) : '';
+
+    var counter = 1;
+    while (used.contains(candidate)) {
+      candidate = '$base ($counter)$ext';
+      counter++;
+    }
+    used.add(candidate);
+    return candidate;
+  }
+
+  /// ZIP64 fallback for archives too large to stream with 32-bit offsets.
+  ///
+  /// The archive is staged in the system temp directory and deleted as soon as
+  /// the response body has been read — including when encoding fails, so a
+  /// failed request cannot leave a multi-gigabyte file behind.
+  Future<Response> _downloadAllAsTempFile(
+    List<ZipStreamEntry> entries,
+    Map<String, String> headers,
+  ) async {
+    final tempZipFile = File(
+      '${Directory.systemTemp.path}/LibreShare_Files_'
+      '${DateTime.now().microsecondsSinceEpoch}.zip',
+    );
+
+    try {
+      final encoder = ZipFileEncoder();
+      encoder.create(tempZipFile.path, level: ZipFileEncoder.store);
+      for (final entry in entries) {
+        await encoder.addFile(entry.file, entry.name);
+      }
+      await encoder.close();
+    } catch (_) {
+      try {
+        await tempZipFile.delete();
+      } catch (_) {}
+      rethrow;
+    }
+
+    final stat = await tempZipFile.stat();
+
+    Stream<List<int>> streamWithCleanup() async* {
+      try {
+        yield* tempZipFile.openRead();
+      } finally {
+        try {
+          if (await tempZipFile.exists()) {
+            await tempZipFile.delete();
+          }
+        } catch (_) {}
+      }
+    }
+
+    return Response.ok(
+      streamWithCleanup(),
+      headers: {
+        ...headers,
+        'content-length': stat.size.toString(),
+      },
+    );
+  }
+}
+
+/// Markers around markup that must only reach debug builds.
+const String devOnlyBlockStart = '<!-- eruda:dev-only:start -->';
+const String devOnlyBlockEnd = '<!-- eruda:dev-only:end -->';
+
+/// Removes every [devOnlyBlockStart]…[devOnlyBlockEnd] section from [html].
+///
+/// Release builds serve the web UI without the dev tooling (the Eruda console
+/// loader) that the debug build injects.
+String stripDevOnlyBlocks(String html) {
+  var result = html;
+  while (true) {
+    final start = result.indexOf(devOnlyBlockStart);
+    if (start < 0) return result;
+    final end = result.indexOf(devOnlyBlockEnd, start);
+    // A start marker without its pair is malformed; leave the document alone
+    // rather than truncating it.
+    if (end < 0) return result;
+    result = result.replaceRange(
+      start,
+      end + devOnlyBlockEnd.length,
+      '',
+    );
   }
 }

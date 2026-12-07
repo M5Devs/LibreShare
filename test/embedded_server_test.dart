@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:libreshare/core/server/embedded_server.dart';
 import 'package:libreshare/core/server/file_storage_service.dart';
@@ -127,13 +128,23 @@ void main() {
     expect(jsonDecode(body)['status'], equals('rejected'));
   });
 
-  test('Protected endpoint returns 401 when unauthenticated', () async {
+  test('File endpoints return 401 when unauthenticated', () async {
     final port = server.actualPort!;
 
-    final request = await httpClient.get('127.0.0.1', port, '/api/files');
-    final response = await request.close();
+    // None of these may be reached without a session cookie: /api/files used
+    // to be the way to enumerate a room's contents.
+    for (final path in [
+      '/api/files',
+      '/api/download/some-id',
+      '/api/download-all',
+    ]) {
+      final request = await httpClient.get('127.0.0.1', port, path);
+      final response = await request.close();
 
-    expect(response.statusCode, HttpStatus.unauthorized);
+      expect(response.statusCode, HttpStatus.unauthorized, reason: path);
+      final body = await response.transform(utf8.decoder).join();
+      expect(jsonDecode(body)['error'], 'Unauthorized', reason: path);
+    }
   });
 
   test('GET /api/files returns list of shared files when authenticated', () async {
@@ -268,60 +279,225 @@ void main() {
     expect(response.headers.contentType.toString(), contains('javascript'));
   });
 
-  test('Resumable Chunked Upload API: init, chunk with 409 offset verification, cancel', () async {
+  Future<Map<String, dynamic>> initUpload(
+    int port,
+    String session,
+    String name,
+    int size,
+  ) async {
+    final request = await httpClient.post('127.0.0.1', port, '/api/upload/init');
+    request.cookies.add(Cookie('ls_session', session));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode({'name': name, 'size': size}));
+    final response = await request.close();
+    expect(response.statusCode, HttpStatus.ok);
+    return jsonDecode(await response.transform(utf8.decoder).join())
+        as Map<String, dynamic>;
+  }
+
+  Future<(int, Map<String, dynamic>)> sendChunk(
+    int port,
+    String session,
+    String uploadId,
+    int offset,
+    int totalBytes,
+    List<int> bytes,
+  ) async {
+    final request = await httpClient.post('127.0.0.1', port, '/api/upload/chunk');
+    request.cookies.add(Cookie('ls_session', session));
+    request.headers.set('x-upload-id', uploadId);
+    request.headers.set('x-chunk-offset', offset.toString());
+    request.headers.set('x-total-bytes', totalBytes.toString());
+    request.add(bytes);
+    final response = await request.close();
+    final body = await response.transform(utf8.decoder).join();
+    final decoded = body.isEmpty ? <String, dynamic>{} : jsonDecode(body);
+    return (response.statusCode, decoded as Map<String, dynamic>);
+  }
+
+  test('Chunked upload accepts chunks out of order and completes on coverage',
+      () async {
     final port = server.actualPort!;
     final session = createAuthSession();
-    final filename = 'large_file.iso';
     final chunk1 = utf8.encode('Chunk 1 contents. ');
     final chunk2 = utf8.encode('Chunk 2 contents.');
     final totalBytes = chunk1.length + chunk2.length;
 
-    // 1. POST /api/upload/init
-    var request = await httpClient.post('127.0.0.1', port, '/api/upload/init');
+    final init = await initUpload(port, session, 'large_file.iso', totalBytes);
+    final uploadId = init['uploadId'] as String;
+
+    // The browser uploads four chunks in parallel, so the second one lands
+    // first. That used to be a 409 and stalled every parallel upload.
+    var (status, body) = await sendChunk(
+        port, session, uploadId, chunk1.length, totalBytes, chunk2);
+    expect(status, HttpStatus.ok);
+    expect(body['status'], 'in_progress');
+    // The resume point stays at the first gap even though later bytes exist.
+    expect(body['offset'], 0);
+    expect(body['receivedBytes'], chunk2.length);
+
+    (status, body) =
+        await sendChunk(port, session, uploadId, 0, totalBytes, chunk1);
+    expect(status, HttpStatus.ok);
+    expect(body['status'], 'completed');
+    expect(body['file']['size'], totalBytes);
+
+    final received = storageService.receivedFiles.single;
+    expect(await File(received.filePath).readAsBytes(), [...chunk1, ...chunk2]);
+  });
+
+  test('Four concurrent chunks land byte-for-byte in place', () async {
+    final port = server.actualPort!;
+    final session = createAuthSession();
+    // Distinct payloads, large enough that the writes genuinely overlap.
+    final chunks = List.generate(
+      4,
+      (i) => List<int>.generate(64 * 1024, (j) => (i * 31 + j) % 256),
+    );
+    final totalBytes = chunks.fold<int>(0, (sum, chunk) => sum + chunk.length);
+
+    final init = await initUpload(port, session, 'parallel.bin', totalBytes);
+    final uploadId = init['uploadId'] as String;
+
+    final offsets = <int>[];
+    var offset = 0;
+    for (final chunk in chunks) {
+      offsets.add(offset);
+      offset += chunk.length;
+    }
+
+    // Fire all four at once, last chunk first, the way the browser does.
+    final responses = await Future.wait([
+      for (var i = chunks.length - 1; i >= 0; i--)
+        sendChunk(port, session, uploadId, offsets[i], totalBytes, chunks[i]),
+    ]);
+
+    expect(
+      responses.every((response) => response.$1 == HttpStatus.ok),
+      isTrue,
+      reason: 'every parallel chunk must be accepted',
+    );
+    // Exactly the request that filled the last gap publishes the file.
+    expect(
+      responses.where((response) => response.$2['status'] == 'completed'),
+      hasLength(1),
+    );
+
+    final received = storageService.receivedFiles.single;
+    final bytes = await File(received.filePath).readAsBytes();
+    expect(bytes.length, totalBytes);
+    expect(bytes, chunks.expand((chunk) => chunk).toList());
+  });
+
+  test('Chunked upload tolerates a retried chunk and resumes at the gap',
+      () async {
+    final port = server.actualPort!;
+    final session = createAuthSession();
+    final chunks = [
+      utf8.encode('first-'),
+      utf8.encode('second-'),
+      utf8.encode('third'),
+    ];
+    final totalBytes = chunks.fold<int>(0, (sum, chunk) => sum + chunk.length);
+
+    final init = await initUpload(port, session, 'retry.bin', totalBytes);
+    final uploadId = init['uploadId'] as String;
+
+    // Chunk 0, then chunk 2: a gap at chunk 1.
+    await sendChunk(port, session, uploadId, 0, totalBytes, chunks[0]);
+    var (status, body) = await sendChunk(port, session, uploadId,
+        chunks[0].length + chunks[1].length, totalBytes, chunks[2]);
+    expect(status, HttpStatus.ok);
+    expect(body['status'], 'in_progress');
+    expect(body['receivedBytes'], chunks[0].length + chunks[2].length);
+    // Resume at the end of the contiguous run, not at the highest byte.
+    expect(body['offset'], chunks[0].length);
+
+    // A retried chunk must not double-count towards completion.
+    (status, body) = await sendChunk(port, session, uploadId, 0, totalBytes, chunks[0]);
+    expect(status, HttpStatus.ok);
+    expect(body['status'], 'in_progress');
+    expect(body['receivedBytes'], chunks[0].length + chunks[2].length);
+
+    // Filling the gap completes the upload.
+    (status, body) = await sendChunk(
+        port, session, uploadId, chunks[0].length, totalBytes, chunks[1]);
+    expect(status, HttpStatus.ok);
+    expect(body['status'], 'completed');
+
+    final received = storageService.receivedFiles.single;
+    expect(await File(received.filePath).readAsBytes(), chunks.expand((c) => c).toList());
+  });
+
+  test('Upload status reports the resume offset of an active upload', () async {
+    final port = server.actualPort!;
+    final session = createAuthSession();
+    final chunk = utf8.encode('0123456789');
+
+    final init = await initUpload(port, session, 'status.bin', 30);
+    final uploadId = init['uploadId'] as String;
+
+    var request = await httpClient.get(
+        '127.0.0.1', port, '/api/upload/status?uploadId=$uploadId');
     request.cookies.add(Cookie('ls_session', session));
-    request.headers.contentType = ContentType.json;
-    request.write(jsonEncode({'name': filename, 'size': totalBytes}));
     var response = await request.close();
-    expect(response.statusCode, HttpStatus.ok);
-    var body = await response.transform(utf8.decoder).join();
-    final uploadId = jsonDecode(body)['uploadId'];
-    expect(uploadId, isNotNull);
+    expect(jsonDecode(await response.transform(utf8.decoder).join())['offset'], 0);
 
-    // 2. POST chunk with WRONG offset -> 409 Conflict with offset
-    request = await httpClient.post('127.0.0.1', port, '/api/upload/chunk');
+    await sendChunk(port, session, uploadId, 0, 30, chunk);
+
+    request = await httpClient.get(
+        '127.0.0.1', port, '/api/upload/status?uploadId=$uploadId');
+    request.cookies.add(Cookie('ls_session', session));
+    response = await request.close();
+    expect(
+      jsonDecode(await response.transform(utf8.decoder).join())['offset'],
+      chunk.length,
+    );
+  });
+
+  test('Chunk offsets outside the file are rejected', () async {
+    final port = server.actualPort!;
+    final session = createAuthSession();
+    final totalBytes = 10;
+
+    final init = await initUpload(port, session, 'bounds.bin', totalBytes);
+    final uploadId = init['uploadId'] as String;
+
+    // A chunk that starts at EOF has nothing left to write, and one past it is
+    // a client bug; both are reported without touching the file.
+    for (final offset in [totalBytes, totalBytes + 5]) {
+      final (status, body) =
+          await sendChunk(port, session, uploadId, offset, totalBytes, utf8.encode('xx'));
+      expect(status, HttpStatus.conflict, reason: 'offset $offset');
+      expect(body['offset'], 0);
+    }
+
+    expect(storageService.receivedFiles, isEmpty);
+  });
+
+  test('Chunked upload can be cancelled before completion', () async {
+    final port = server.actualPort!;
+    final session = createAuthSession();
+    final chunk = utf8.encode('partial');
+
+    final init = await initUpload(port, session, 'cancel.bin', 20);
+    final uploadId = init['uploadId'] as String;
+    await sendChunk(port, session, uploadId, 0, 20, chunk);
+
+    final request = await httpClient.post('127.0.0.1', port, '/api/upload/cancel');
     request.cookies.add(Cookie('ls_session', session));
     request.headers.set('x-upload-id', uploadId);
-    request.headers.set('x-chunk-offset', '10');
-    request.headers.set('x-total-bytes', totalBytes.toString());
-    request.add(chunk1);
-    response = await request.close();
-    expect(response.statusCode, HttpStatus.conflict);
-    body = await response.transform(utf8.decoder).join();
-    expect(jsonDecode(body)['offset'], equals(0));
-
-    // 3. POST chunk 1 with CORRECT offset
-    request = await httpClient.post('127.0.0.1', port, '/api/upload/chunk');
-    request.cookies.add(Cookie('ls_session', session));
-    request.headers.set('x-upload-id', uploadId);
-    request.headers.set('x-chunk-offset', '0');
-    request.headers.set('x-total-bytes', totalBytes.toString());
-    request.add(chunk1);
-    response = await request.close();
+    final response = await request.close();
     expect(response.statusCode, HttpStatus.ok);
 
-    // 4. POST chunk 2 -> complete
-    request = await httpClient.post('127.0.0.1', port, '/api/upload/chunk');
-    request.cookies.add(Cookie('ls_session', session));
-    request.headers.set('x-upload-id', uploadId);
-    request.headers.set('x-chunk-offset', chunk1.length.toString());
-    request.headers.set('x-total-bytes', totalBytes.toString());
-    request.add(chunk2);
-    response = await request.close();
-    expect(response.statusCode, HttpStatus.ok);
-    body = await response.transform(utf8.decoder).join();
-    expect(jsonDecode(body)['status'], equals('completed'));
-
-    expect(storageService.receivedFiles.length, equals(1));
+    // Nothing is published for a cancelled upload, and the resume point is 0.
+    expect(storageService.receivedFiles, isEmpty);
+    final statusRequest = await httpClient
+        .get('127.0.0.1', port, '/api/upload/status?uploadId=$uploadId');
+    statusRequest.cookies.add(Cookie('ls_session', session));
+    final statusResponse = await statusRequest.close();
+    final status = jsonDecode(await statusResponse.transform(utf8.decoder).join());
+    expect(status['offset'], 0);
   });
 
   test('GET /manifest.json returns manifest file without auth', () async {
@@ -396,8 +572,34 @@ void main() {
     expect(response.headers.contentType.toString(), contains('application/zip'));
     expect(response.headers.value('content-disposition'), contains('LibreShare_Files.zip'));
 
+    // Streamed archives are chunked: the size is only known after the last
+    // file has been encoded, so no content-length is sent.
+    expect(response.headers.value('content-length'), isNull);
+
     final bytes = await response.fold<List<int>>([], (previous, element) => previous..addAll(element));
     expect(bytes.length, greaterThan(0));
+
+    final archive = ZipDecoder().decodeBytes(bytes);
+    expect(
+      archive.files.map((file) => file.name).toList(),
+      ['doc.txt', 'doc (1).txt'],
+    );
+    expect(utf8.decode(archive.files[0].readBytes()!), 'Doc 1 content');
+    expect(utf8.decode(archive.files[1].readBytes()!), 'Doc 2 content');
+  });
+
+  test('Release HTML drops the dev-only blocks', () {
+    const html = '<html>'
+        '$devOnlyBlockStart<script src="/eruda.min.js"></script>$devOnlyBlockEnd'
+        '<body>app</body></html>';
+
+    expect(stripDevOnlyBlocks(html), '<html><body>app</body></html>');
+    // Debug builds keep the block, and a document without markers is intact.
+    expect(stripDevOnlyBlocks('<html><body>app</body></html>'),
+        '<html><body>app</body></html>');
+    // An unpaired marker must not truncate the page.
+    expect(stripDevOnlyBlocks('<html>$devOnlyBlockStart<body>app</body></html>'),
+        '<html>$devOnlyBlockStart<body>app</body></html>');
   });
 
   test('GET /api/ping exposes the host name without a session', () async {

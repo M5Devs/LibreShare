@@ -419,6 +419,7 @@
       * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
     }
   </style>
+  <!-- eruda:dev-only:start -->
   <script>
     if (window.location.search.includes('debug=1')) {
       const script = document.createElement('script');
@@ -427,6 +428,7 @@
       document.head.appendChild(script);
     }
   </script>
+  <!-- eruda:dev-only:end -->
 </head>
 <body>
   <div class="shell">
@@ -805,7 +807,8 @@
     }
 
 
-    const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB
+    const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MiB
+    const PARALLEL_CHUNKS = 4;
     const uploadTasks = new Map();
 
     const sessionState = {
@@ -850,7 +853,7 @@
 
       allTasks.forEach(task => {
         totalSessionBytes += task.totalBytes;
-        totalTransferredBytes += task.currentOffset;
+        totalTransferredBytes += task.bytesUploaded();
         if (task.status === 'uploading') {
           aggregateSpeed += task.smoothedSpeed;
         }
@@ -896,7 +899,10 @@
         this.currentOffset = 0;
         this.status = 'uploading'; // 'uploading' | 'paused' | 'failed' | 'completed' | 'cancelled'
         this.retryCount = 0;
-        this.currentXhr = null;
+        // Every in-flight request, so pause/cancel can abort all of them.
+        this.activeXhrs = new Set();
+        // Bytes loaded per chunk offset, for live progress while chunks race.
+        this.inFlight = new Map();
         this.lastTime = Date.now();
         this.lastBytes = 0;
         this.smoothedSpeed = 0.0;
@@ -962,7 +968,8 @@
 
       updateUI() {
         if (!this.card) return;
-        const percent = Math.min(100, Math.round((this.currentOffset / this.totalBytes) * 100)) || (this.status === 'completed' ? 100 : 0);
+        const uploaded = this.bytesUploaded();
+        const percent = Math.min(100, Math.round((uploaded / this.totalBytes) * 100)) || (this.status === 'completed' ? 100 : 0);
         const bar = this.card.querySelector(`#bar-${this.cardId}`);
         const percentEl = this.card.querySelector(`#percent-${this.cardId}`);
         const sizeEl = this.card.querySelector(`#meta-size-${this.cardId}`);
@@ -971,7 +978,7 @@
 
         if (bar) bar.style.width = percent + '%';
         if (percentEl) percentEl.textContent = percent + '%';
-        if (sizeEl) sizeEl.textContent = `${formatBytes(this.currentOffset)} / ${formatBytes(this.totalBytes)}`;
+        if (sizeEl) sizeEl.textContent = `${formatBytes(uploaded)} / ${formatBytes(this.totalBytes)}`;
         if (speedEl) speedEl.textContent = `⚡ ${formatSpeed(this.smoothedSpeed)}`;
         if (etaEl) etaEl.textContent = this.status === 'completed' ? `⏳ ~0s remaining` : `⏳ ${formatEta(this.etaSec)}`;
 
@@ -1030,16 +1037,49 @@
         }
       }
 
+      // Bytes on the server plus bytes in flight, for the progress display.
+      bytesUploaded() {
+        let inFlightBytes = 0;
+        for (const loaded of this.inFlight.values()) inFlightBytes += loaded;
+        return Math.min(this.totalBytes, this.currentOffset + inFlightBytes);
+      }
+
       async uploadLoop() {
         this.lastTime = Date.now();
         this.lastBytes = this.currentOffset;
 
         while (this.currentOffset < this.totalBytes && this.status === 'uploading') {
-          const chunkEnd = Math.min(this.currentOffset + CHUNK_SIZE, this.totalBytes);
-          const chunk = this.file.slice(this.currentOffset, chunkEnd);
-          const success = await this.uploadChunkWithRetry(chunk, this.currentOffset, this.totalBytes);
+          // Take the next PARALLEL_CHUNKS chunks and send them together. Fewer
+          // round-trips and the server accepts them in any order.
+          const batch = [];
+          let batchOffset = this.currentOffset;
+          for (let i = 0; i < PARALLEL_CHUNKS && batchOffset < this.totalBytes; i++) {
+            const chunkEnd = Math.min(batchOffset + CHUNK_SIZE, this.totalBytes);
+            batch.push({ start: batchOffset, end: chunkEnd });
+            batchOffset = chunkEnd;
+          }
 
-          if (!success) {
+          const results = await Promise.all(
+            batch.map(({ start, end }) =>
+              this.uploadChunkWithRetry(this.file.slice(start, end), start, this.totalBytes)
+                .then((ok) => ({ start, end, ok }))
+            )
+          );
+
+          // Advance the committed offset in order, so a failed chunk leaves
+          // the resume point at the first gap rather than past it.
+          let allOk = true;
+          for (const { end, ok } of results) {
+            if (!ok) {
+              allOk = false;
+              break;
+            }
+            this.currentOffset = end;
+            this.updateSpeed(this.currentOffset);
+            this.updateUI();
+          }
+
+          if (!allOk) {
             if (this.status === 'uploading') {
               this.status = 'paused';
               this.updateUI();
@@ -1047,10 +1087,7 @@
             break;
           }
 
-          this.currentOffset = chunkEnd;
           this.retryCount = 0;
-          this.updateSpeed(this.currentOffset);
-          this.updateUI();
         }
 
         if (this.currentOffset >= this.totalBytes && this.status === 'uploading') {
@@ -1074,15 +1111,19 @@
         const duration = (now - this.lastTime) / 1000;
         if (duration >= 0.2) {
           const bytesDiff = bytesDone - this.lastBytes;
-          const instantSpeed = bytesDiff / duration;
-          if (this.smoothedSpeed <= 0) {
-            this.smoothedSpeed = instantSpeed;
-          } else {
-            this.smoothedSpeed = (0.3 * instantSpeed) + (0.7 * this.smoothedSpeed);
-          }
+          // A failed batch drops its in-flight bytes, so progress can step
+          // backwards; that is not a negative speed.
+          if (bytesDiff > 0) {
+            const instantSpeed = bytesDiff / duration;
+            if (this.smoothedSpeed <= 0) {
+              this.smoothedSpeed = instantSpeed;
+            } else {
+              this.smoothedSpeed = (0.3 * instantSpeed) + (0.7 * this.smoothedSpeed);
+            }
 
-          const remaining = Math.max(0, this.totalBytes - bytesDone);
-          this.etaSec = this.smoothedSpeed > 0 ? remaining / this.smoothedSpeed : 0;
+            const remaining = Math.max(0, this.totalBytes - bytesDone);
+            this.etaSec = this.smoothedSpeed > 0 ? remaining / this.smoothedSpeed : 0;
+          }
 
           this.lastTime = now;
           this.lastBytes = bytesDone;
@@ -1107,7 +1148,16 @@
       sendChunkXhr(chunk, offset, total) {
         return new Promise((resolve) => {
           const xhr = new XMLHttpRequest();
-          this.currentXhr = xhr;
+          this.activeXhrs.add(xhr);
+          this.inFlight.set(offset, 0);
+
+          // Chunks run side by side, so a request only ever reports on its own
+          // offset; the loop owns currentOffset.
+          const settle = (ok) => {
+            this.activeXhrs.delete(xhr);
+            this.inFlight.delete(offset);
+            resolve(ok);
+          };
 
           xhr.open('POST', '/api/upload/chunk', true);
           xhr.setRequestHeader('X-Upload-Id', this.uploadId);
@@ -1116,40 +1166,17 @@
           xhr.setRequestHeader('X-File-Name', encodeURIComponent(this.filename));
 
           xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) {
-              const currentLoaded = offset + e.loaded;
-              this.currentOffset = currentLoaded;
-              this.updateSpeed(currentLoaded);
-              this.updateUI();
-            }
+            if (!e.lengthComputable) return;
+            this.inFlight.set(offset, e.loaded);
+            this.updateSpeed(this.bytesUploaded());
+            this.updateUI();
           };
 
-          xhr.onload = () => {
-            this.currentXhr = null;
-            if (xhr.status === 200) {
-              resolve(true);
-            } else if (xhr.status === 409) {
-              try {
-                const data = JSON.parse(xhr.responseText);
-                if (typeof data.offset === 'number') {
-                  this.currentOffset = data.offset;
-                }
-              } catch (_) {}
-              resolve(false);
-            } else {
-              resolve(false);
-            }
-          };
-
-          xhr.onerror = () => {
-            this.currentXhr = null;
-            resolve(false);
-          };
-
-          xhr.onabort = () => {
-            this.currentXhr = null;
-            resolve(false);
-          };
+          // A 409 means the offset is outside the file: fail the chunk and let
+          // the next attempt resync from the server instead of trusting it.
+          xhr.onload = () => settle(xhr.status === 200);
+          xhr.onerror = () => settle(false);
+          xhr.onabort = () => settle(false);
 
           xhr.send(chunk);
         });
@@ -1158,11 +1185,18 @@
       pause() {
         this.status = 'paused';
         this.smoothedSpeed = 0;
-        if (this.currentXhr) {
-          this.currentXhr.abort();
-          this.currentXhr = null;
-        }
+        this.abortAll();
         this.updateUI();
+      }
+
+      abortAll() {
+        for (const xhr of this.activeXhrs) {
+          try {
+            xhr.abort();
+          } catch (_) {}
+        }
+        this.activeXhrs.clear();
+        this.inFlight.clear();
       }
 
       async resume() {
@@ -1175,10 +1209,7 @@
 
       async cancel() {
         this.status = 'cancelled';
-        if (this.currentXhr) {
-          this.currentXhr.abort();
-          this.currentXhr = null;
-        }
+        this.abortAll();
 
         try {
           await fetch('/api/upload/cancel', {

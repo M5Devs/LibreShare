@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
 import '../core/network/hotspot_manager.dart';
+import '../core/network/mdns_discovery.dart';
+import '../core/network/multicast_lock.dart';
 import '../core/network/network_helper.dart';
 import '../core/network/peer_connector.dart';
 import '../core/platform/native_bridge.dart';
@@ -121,8 +124,15 @@ class ShareController extends ChangeNotifier {
   StreamSubscription<String>? _textSub;
   StreamSubscription<UploadProgress?>? _progressSub;
   StreamSubscription<Map<String, dynamic>>? _nativeSub;
+  StreamSubscription<List<DiscoveredPeer>>? _peersSub;
   Timer? _approvalTimer;
+  Timer? _discoveryTimer;
   bool _disposed = false;
+
+  final MdnsDiscovery _mdns = MdnsDiscovery();
+
+  /// Rooms found on the local network, refreshed every few seconds.
+  List<DiscoveredPeer> get nearbyPeers => _mdns.currentPeers;
 
   bool get isRunning => status == ServerStatus.running;
   bool get isBusy => status == ServerStatus.starting;
@@ -229,6 +239,19 @@ class ShareController extends ChangeNotifier {
           break;
       }
     });
+
+    _peersSub = _mdns.peersStream.listen((_) => _notify());
+  }
+
+  /// Name other devices see in their nearby list.
+  String get _deviceName {
+    try {
+      final host = Platform.localHostname;
+      if (host.isNotEmpty && host != 'localhost') return host;
+    } catch (_) {
+      // Some sandboxes deny the lookup.
+    }
+    return 'LibreShare device';
   }
 
   void _applyProgress(UploadProgress progress) {
@@ -330,6 +353,12 @@ class ShareController extends ChangeNotifier {
       status = ServerStatus.running;
       _startPolling();
 
+      // Announce the room and start looking for others. Both are best effort:
+      // a network without multicast simply shows no nearby devices.
+      await MulticastLock.acquire();
+      await _mdns.startAdvertising(_deviceName, port, address: resolvedIp);
+      unawaited(_mdns.startDiscovery());
+
       try {
         await NativeBridge.startForegroundService(text: 'LibreShare • $serverUrl');
       } catch (_) {}
@@ -343,6 +372,8 @@ class ShareController extends ChangeNotifier {
 
   Future<void> stop() async {
     _stopPolling();
+    await _mdns.stop();
+    await MulticastLock.release();
     if (server.isRunning) {
       await server.stop();
     }
@@ -378,11 +409,19 @@ class ShareController extends ChangeNotifier {
         _notify();
       }
     });
+
+    _discoveryTimer?.cancel();
+    _discoveryTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      _mdns.removeStalePeers();
+      unawaited(_mdns.startDiscovery());
+    });
   }
 
   void _stopPolling() {
     _approvalTimer?.cancel();
     _approvalTimer = null;
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
   }
 
   void approve(String requestId) {
@@ -467,6 +506,9 @@ class ShareController extends ChangeNotifier {
     _textSub?.cancel();
     _progressSub?.cancel();
     _nativeSub?.cancel();
+    _peersSub?.cancel();
+    _mdns.dispose();
+    unawaited(MulticastLock.release());
     if (server.isRunning) {
       server.stop();
     }

@@ -85,6 +85,14 @@ class ActiveUploadSession {
   double smoothedSpeed;
   bool isCompleted;
 
+  /// Byte ranges already written, merged and sorted.
+  ///
+  /// Chunks arrive out of order once the browser uploads them in parallel, so
+  /// neither the part file's length nor a set of start offsets can tell us
+  /// what is actually on disk: a chunk retried after a dropped connection may
+  /// have written only part of its range. Coverage does.
+  final List<_ByteRange> _receivedRanges = <_ByteRange>[];
+
   ActiveUploadSession({
     required this.uploadId,
     required this.originalFilename,
@@ -98,6 +106,53 @@ class ActiveUploadSession {
     this.smoothedSpeed = 0.0,
     this.isCompleted = false,
   }) : lastChunkTime = lastChunkTime ?? DateTime.now();
+
+  /// Bytes covered by the received ranges, gaps excluded.
+  int get receivedBytes =>
+      _receivedRanges.fold<int>(0, (sum, range) => sum + range.length);
+
+  /// End of the unbroken run that starts at byte 0 — where a client that
+  /// uploads sequentially has to resume.
+  int get contiguousOffset =>
+      _receivedRanges.isNotEmpty && _receivedRanges.first.start == 0
+          ? _receivedRanges.first.end
+          : 0;
+
+  bool get isFullyReceived => contiguousOffset >= totalBytes;
+
+  /// Records that `[start, end)` is now on disk, merging touching ranges.
+  void markReceived(int start, int end) {
+    if (end <= start) return;
+
+    var newStart = start;
+    var newEnd = end;
+    final merged = <_ByteRange>[];
+    for (final range in _receivedRanges) {
+      if (range.end < newStart || range.start > newEnd) {
+        merged.add(range);
+        continue;
+      }
+      newStart = min(newStart, range.start);
+      newEnd = max(newEnd, range.end);
+    }
+
+    merged
+      ..add(_ByteRange(newStart, newEnd))
+      ..sort((a, b) => a.start.compareTo(b.start));
+    _receivedRanges
+      ..clear()
+      ..addAll(merged);
+  }
+}
+
+/// A half-open byte range `[start, end)` of a part file.
+class _ByteRange {
+  const _ByteRange(this.start, this.end);
+
+  final int start;
+  final int end;
+
+  int get length => end - start;
 }
 
 class FileStorageService {
@@ -130,8 +185,15 @@ class FileStorageService {
   FileStorageService({
     this.storageDirectoryOverride,
     this.maxUploadBytes = 4 * 1024 * 1024 * 1024, // 4 GiB default
-  }) {
-    cleanOrphanedPartFiles();
+  });
+
+  /// Prepares the storage directory.
+  ///
+  /// Orphan cleanup used to run fire-and-forget from the constructor, which
+  /// raced the first upload: a resumed `.part` file could be swept away
+  /// mid-transfer. Callers await this before accepting connections instead.
+  Future<void> initialize() async {
+    await cleanOrphanedPartFiles();
   }
 
   List<SharedFile> get sharedFiles => List.unmodifiable(_sharedFiles);
@@ -363,13 +425,9 @@ class FileStorageService {
   Future<int> getUploadOffset({required String uploadIdOrFilename}) async {
     ActiveUploadSession? session = _activeUploads[uploadIdOrFilename];
 
-    if (session != null) {
-      final partFile = File(session.partFilePath);
-      if (await partFile.exists()) {
-        return await partFile.length();
-      }
-      return 0;
-    }
+    // The part file can be sparse while chunks are in flight, so its length
+    // says nothing about where the data actually starts; the session knows.
+    if (session != null) return session.contiguousOffset;
 
     // Fallback for legacy filename lookup
     final safeName = sanitizeFilename(uploadIdOrFilename);
@@ -496,34 +554,35 @@ class FileStorageService {
       await partFile.create(recursive: true);
     }
 
-    final currentLength = await partFile.length();
-
-    if (chunkOffset != currentLength) {
-      throw OffsetMismatchException(currentLength);
+    // Parallel uploads land out of order, so the only invalid offsets are ones
+    // outside the file. The client retries from `contiguousOffset` on a 409.
+    if (chunkOffset < 0 || chunkOffset >= session.totalBytes) {
+      throw OffsetMismatchException(session.contiguousOffset);
     }
 
-    final sink = partFile.openWrite(mode: FileMode.append);
+    // `FileMode.write`/`writeOnly` truncate the part file, which would erase
+    // the chunks that already arrived; append mode opens it without truncating
+    // and still honours setPosition, giving random access.
+    final raf = await partFile.open(mode: FileMode.append);
+    var writtenBytes = 0;
     try {
-      int incomingBytes = 0;
+      await raf.setPosition(chunkOffset);
       await for (final chunk in stream) {
-        incomingBytes += chunk.length;
-        if (currentLength + incomingBytes > totalBytes) {
+        writtenBytes += chunk.length;
+        if (chunkOffset + writtenBytes > session.totalBytes) {
           throw MaxBytesExceededException('Uploaded data exceeds specified totalBytes');
         }
-        sink.add(chunk);
+        await raf.writeFrom(chunk);
       }
-      await sink.flush();
-      await sink.close();
-    } catch (e) {
-      try {
-        await sink.close();
-      } catch (_) {}
-      rethrow;
+      await raf.flush();
+    } finally {
+      await raf.close();
     }
 
-    final currentBytes = await partFile.length();
+    session.markReceived(chunkOffset, chunkOffset + writtenBytes);
+    final currentBytes = session.receivedBytes;
 
-    if (currentBytes >= totalBytes) {
+    if (session.isFullyReceived) {
       final resolvedName = await _resolveUniqueFilename(storageDir, safeName);
       final finalFilePath = '${storageDir.path}/$resolvedName';
 
@@ -548,7 +607,7 @@ class FileStorageService {
       final sharedFile = SharedFile(
         id: fileId,
         name: resolvedName,
-        size: currentBytes,
+        size: session.totalBytes,
         type: detectedMime,
         filePath: finalFile.path,
         ownedByApp: true,
@@ -584,7 +643,10 @@ class FileStorageService {
 
       return {
         'status': 'in_progress',
-        'offset': currentBytes,
+        // The resume point, not the highest byte received: the client restarts
+        // from the first gap rather than re-sending what it already sent.
+        'offset': session.contiguousOffset,
+        'receivedBytes': currentBytes,
       };
     }
   }

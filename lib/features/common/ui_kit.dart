@@ -113,28 +113,30 @@ class HeroActionButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 92,
-              height: 92,
+              width: 100,
+              height: 100,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    color.withValues(alpha: 0.9),
-                    color.withValues(alpha: 0.55),
+                    color,
+                    color.withValues(alpha: 0.65),
                   ],
+                  stops: const [0.0, 1.0],
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: color.withValues(alpha: 0.35),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
+                    color: color.withValues(alpha: 0.4),
+                    blurRadius: 28,
+                    spreadRadius: 2,
+                    offset: const Offset(0, 10),
                   ),
                 ],
               ),
               alignment: Alignment.center,
-              child: Text(emoji, style: const TextStyle(fontSize: 38)),
+              child: Text(emoji, style: const TextStyle(fontSize: 40)),
             ),
             const SizedBox(height: 10),
             Text(

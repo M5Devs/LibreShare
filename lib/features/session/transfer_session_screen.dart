@@ -90,18 +90,30 @@ class _TransferSessionScreenState extends State<TransferSessionScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: AppColors.background,
         titleSpacing: 0,
+        leading: const BackButton(color: AppColors.textSecondary),
         title: Row(
           children: [
             Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                color: AppColors.primary.withValues(alpha: 0.18),
-                border: Border.all(color: AppColors.primary.withValues(alpha: 0.5)),
+                gradient: LinearGradient(
+                  colors: [AppColors.primary, AppColors.accent],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.glowPrimary,
+                    blurRadius: 12,
+                    spreadRadius: 1,
+                  ),
+                ],
               ),
-              child: const Icon(Icons.devices_rounded, size: 18, color: AppColors.primary),
+              child: const Icon(Icons.devices_rounded, size: 20, color: Colors.white),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -109,7 +121,7 @@ class _TransferSessionScreenState extends State<TransferSessionScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    controller.peerConnected ? 'Connected Device' : 'Waiting for device',
+                    controller.peerConnected ? 'Connected Device' : 'Waiting…',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -126,7 +138,7 @@ class _TransferSessionScreenState extends State<TransferSessionScreen> {
                         'Room not started',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                    style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
                   ),
                 ],
               ),
@@ -639,12 +651,14 @@ class _AnimatedProgress extends StatelessWidget {
       duration: const Duration(milliseconds: 280),
       curve: Curves.easeOut,
       builder: (context, v, _) => ClipRRect(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         child: LinearProgressIndicator(
           value: v,
-          minHeight: 8,
+          minHeight: 10,
           backgroundColor: AppColors.surfaceHigh,
-          valueColor: const AlwaysStoppedAnimation(AppColors.primary),
+          valueColor: AlwaysStoppedAnimation(
+            v > 0.8 ? AppColors.success : AppColors.primary,
+          ),
         ),
       ),
     );
@@ -666,9 +680,16 @@ class _InputBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.border)),
+        border: const Border(top: BorderSide(color: AppColors.border)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.3),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
       ),
       child: Row(
         children: [
@@ -690,11 +711,29 @@ class _InputBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          IconButton.filled(
-            tooltip: 'Send',
-            onPressed: onSend,
-            style: IconButton.styleFrom(backgroundColor: AppColors.primary),
-            icon: const Icon(Icons.send_rounded, color: Colors.white),
+          Container(
+            width: 44,
+            height: 44,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [AppColors.primary, AppColors.accent],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.glowPrimary,
+                  blurRadius: 12,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: IconButton(
+              onPressed: onSend,
+              icon: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+              tooltip: 'Send',
+            ),
           ),
         ],
       ),

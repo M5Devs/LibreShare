@@ -7,11 +7,17 @@ class AppColors {
   /// Dark slate background.
   static const Color background = Color(0xFF0F172A);
 
+  /// Deepest background used behind hero areas such as the radar.
+  static const Color backgroundDeep = Color(0xFF070B15);
+
   /// Raised card / surface colour.
   static const Color surface = Color(0xFF1E293B);
 
   /// Slightly lifted surface used for inputs and list rows.
   static const Color surfaceHigh = Color(0xFF273449);
+
+  /// Translucent white used for frosted glass panels.
+  static const Color surfaceGlass = Color(0x1AFFFFFF);
 
   /// Hairline borders on cards.
   static const Color border = Color(0xFF334155);
@@ -21,6 +27,12 @@ class AppColors {
 
   /// Cyan accent.
   static const Color accent = Color(0xFF06B6D4);
+
+  /// Violet glow behind primary elements.
+  static const Color glowPrimary = Color(0x668B5CF6);
+
+  /// Cyan glow behind accent elements.
+  static const Color glowAccent = Color(0x4406B6D4);
 
   static const Color success = Color(0xFF22C55E);
   static const Color warning = Color(0xFFF59E0B);
