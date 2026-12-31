@@ -740,6 +740,9 @@
         if (response.ok) {
           pinError.style.display = 'none';
           checkAuthAndFetchFiles();
+        } else if (response.status === 403) {
+          pinError.textContent = 'PIN is not enabled on this host.';
+          pinError.style.display = 'block';
         } else if (response.status === 429) {
           const data = await response.json().catch(() => ({}));
           const retryAfter = data.retryAfter || response.headers.get('Retry-After') || 30;
@@ -766,6 +769,13 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ deviceLabel: getFriendlyDeviceName() })
         });
+
+        if (response.status === 403) {
+          approvalMsg.textContent = 'Approval is not enabled on this host.';
+          approvalStatus.style.display = 'none';
+          requestApprovalBtn.disabled = false;
+          return;
+        }
 
         if (response.status === 429) {
           approvalMsg.textContent = 'Too many pending requests. Please wait.';

@@ -5,6 +5,11 @@ import android.net.Uri
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.m5devs.libreshare.BuildConfig
+import com.m5devs.libreshare.auth.ApprovalPollResult
+import com.m5devs.libreshare.auth.ApprovalRequestResult
+import com.m5devs.libreshare.auth.AuthManager
+import com.m5devs.libreshare.auth.PinResult
+import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
 import com.m5devs.libreshare.storage.StorageInfo
 import com.m5devs.libreshare.storage.StorageInfoProvider
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +50,7 @@ class LocalWebServer(
     private val storageInfoProvider: () -> StorageInfo = {
         StorageInfoProvider(context).snapshot()
     },
+    private val auth: AuthManager = AuthManager(SharedPreferencesAuthSettings(context)),
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -115,7 +121,7 @@ class LocalWebServer(
                 BufferedOutputStream(socket.getOutputStream()),
             )
             val request = try {
-                readRequest(exchange.input)
+                readRequest(exchange.input, socket.inetAddress?.hostAddress ?: "unknown")
             } catch (e: IOException) {
                 null
             }
@@ -141,6 +147,14 @@ class LocalWebServer(
 
     private fun route(request: Request, exchange: Exchange) {
         val path = request.path
+        if (requiresAuthentication(path) && !auth.isOpen) {
+            val token = extractSessionToken(request)
+            if (token == null || auth.validateSession(token) == null) {
+                drain(exchange.input, request.contentLength ?: 0)
+                sendJson(exchange, 401, JSONObject().put("error", "Authentication required"))
+                return
+            }
+        }
         when {
             request.method == "GET" || request.method == "HEAD" -> when {
                 path == "/" || path == "/index.html" -> serveAsset("index.html", request, exchange)
@@ -193,11 +207,7 @@ class LocalWebServer(
                         JSONObject().put("offset", store.uploadOffset(uploadId)),
                     )
                 }
-                path == "/api/auth/poll-approval" -> sendJson(
-                    exchange,
-                    200,
-                    JSONObject().put("status", "approved"),
-                )
+                path == "/api/auth/poll-approval" -> handleApprovalPoll(request, exchange)
                 else -> serveAsset(path.removePrefix("/"), request, exchange)
             }
 
@@ -218,16 +228,9 @@ class LocalWebServer(
                     store.sharedText = text
                     sendJson(exchange, 200, JSONObject().put("message", "Text updated").put("text", text))
                 }
-                // No PIN is configured on a freshly created group, so the web UI
-                // is authenticated by being on the network.
-                "/api/auth/pin" -> {
-                    drain(exchange.input, request.contentLength ?: 0)
-                    sendJson(exchange, 200, JSONObject().put("message", "Authenticated"))
-                }
-                "/api/auth/request-approval" -> {
-                    drain(exchange.input, request.contentLength ?: 0)
-                    sendJson(exchange, 200, JSONObject().put("requestId", "local"))
-                }
+                "/api/auth/pin" -> handlePinAuthentication(request, exchange)
+                "/api/auth/request-approval" -> handleApprovalRequest(request, exchange)
+                "/api/auth/logout" -> handleLogout(request, exchange)
                 else -> {
                     drain(exchange.input, request.contentLength ?: 0)
                     sendJson(exchange, 404, JSONObject().put("error", "Not found"))
@@ -237,6 +240,144 @@ class LocalWebServer(
             else -> sendJson(exchange, 405, JSONObject().put("error", "Method not allowed"))
         }
     }
+
+    private fun handlePinAuthentication(request: Request, exchange: Exchange) {
+        val body = readJsonBody(request.contentLength, exchange.input)
+        if (body == null) {
+            drain(exchange.input, request.contentLength ?: 0)
+            sendJson(exchange, 400, JSONObject().put("error", "Invalid PIN request"))
+            return
+        }
+        when (val result = auth.validatePin(body.optString("pin"), request.remoteAddress)) {
+            is PinResult.Success -> sendJson(
+                exchange,
+                200,
+                JSONObject()
+                    .put("message", "Authenticated")
+                    .put("token", result.token),
+                mapOf("Set-Cookie" to sessionCookie(result.token)),
+            )
+            PinResult.Invalid -> sendJson(
+                exchange,
+                401,
+                JSONObject().put("error", "Invalid PIN"),
+            )
+            is PinResult.Locked -> sendJson(
+                exchange,
+                429,
+                JSONObject()
+                    .put("error", "Too many failed attempts")
+                    .put("retryAfter", result.retryAfterSeconds),
+                mapOf("Retry-After" to result.retryAfterSeconds.toString()),
+            )
+            PinResult.Disabled -> sendJson(
+                exchange,
+                403,
+                JSONObject().put("error", "PIN authentication is disabled"),
+            )
+        }
+    }
+
+    private fun handleApprovalRequest(request: Request, exchange: Exchange) {
+        val body = readJsonBody(request.contentLength, exchange.input)
+        if (body == null) {
+            drain(exchange.input, request.contentLength ?: 0)
+            sendJson(exchange, 400, JSONObject().put("error", "Invalid approval request"))
+            return
+        }
+        val result = auth.requestApproval(
+            deviceLabel = body.optString("deviceLabel"),
+            clientIp = request.remoteAddress,
+            userAgent = request.header("user-agent").orEmpty(),
+        )
+        when (result) {
+            is ApprovalRequestResult.Pending -> sendJson(
+                exchange,
+                200,
+                JSONObject().put("requestId", result.requestId),
+            )
+            ApprovalRequestResult.TooMany -> sendJson(
+                exchange,
+                429,
+                JSONObject().put("error", "Too many pending requests"),
+            )
+            ApprovalRequestResult.Disabled -> sendJson(
+                exchange,
+                403,
+                JSONObject().put("error", "Approval mode is disabled"),
+            )
+        }
+    }
+
+    private fun handleApprovalPoll(request: Request, exchange: Exchange) {
+        val requestId = request.query["requestId"].orEmpty()
+        if (requestId.isEmpty()) {
+            sendJson(exchange, 200, JSONObject().put("status", "rejected"))
+            return
+        }
+        when (val result = auth.pollApproval(requestId)) {
+            ApprovalPollResult.Pending -> sendJson(
+                exchange,
+                200,
+                JSONObject().put("status", "pending"),
+            )
+            is ApprovalPollResult.Approved -> sendJson(
+                exchange,
+                200,
+                JSONObject()
+                    .put("status", "approved")
+                    .put("token", result.token),
+                mapOf("Set-Cookie" to sessionCookie(result.token)),
+            )
+            ApprovalPollResult.Rejected -> sendJson(
+                exchange,
+                200,
+                JSONObject().put("status", "rejected"),
+            )
+        }
+    }
+
+    private fun handleLogout(request: Request, exchange: Exchange) {
+        extractSessionToken(request)?.let { auth.revokeSession(it) }
+        sendJson(
+            exchange,
+            200,
+            JSONObject().put("message", "Signed out"),
+            mapOf("Set-Cookie" to clearSessionCookie()),
+        )
+    }
+
+    private fun requiresAuthentication(path: String): Boolean =
+        path.startsWith("/api/") &&
+            path != "/api/ping" &&
+            !path.startsWith("/api/auth/")
+
+    private fun extractSessionToken(request: Request): String? {
+        val authorization = request.header("authorization")
+        if (authorization != null && authorization.startsWith("Bearer ", ignoreCase = true)) {
+            val token = authorization.substringAfter(' ').trim()
+            if (token.isNotEmpty()) return token
+        }
+        val headerToken = request.header("x-auth-token")?.trim()
+        if (!headerToken.isNullOrEmpty()) return headerToken
+        return cookieValue(request.header("cookie"), SESSION_COOKIE)
+    }
+
+    private fun cookieValue(header: String?, name: String): String? {
+        header?.split(';')?.forEach { part ->
+            val separator = part.indexOf('=')
+            if (separator > 0 && part.substring(0, separator).trim() == name) {
+                return part.substring(separator + 1).trim()
+            }
+        }
+        return null
+    }
+
+    private fun sessionCookie(token: String): String =
+        "$SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Lax; Max-Age=$SESSION_MAX_AGE_SECONDS"
+
+    private fun clearSessionCookie(): String =
+        "$SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
 
     private fun handleUploadInit(request: Request, exchange: Exchange) {
         val body = readJsonBody(request.contentLength, exchange.input)
@@ -408,18 +549,21 @@ class LocalWebServer(
         if (request.method != "HEAD") exchange.output.write(bytes)
     }
 
-    private fun sendJson(exchange: Exchange, status: Int, body: Any) {
+    private fun sendJson(
+        exchange: Exchange,
+        status: Int,
+        body: Any,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ) {
         val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
-        writeHead(
-            exchange,
-            status,
-            linkedMapOf(
-                "Content-Type" to "application/json; charset=utf-8",
-                "Content-Length" to bytes.size.toString(),
-                "Cache-Control" to "no-store",
-                "X-Content-Type-Options" to "nosniff",
-            ),
+        val headers = linkedMapOf(
+            "Content-Type" to "application/json; charset=utf-8",
+            "Content-Length" to bytes.size.toString(),
+            "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff",
         )
+        headers.putAll(extraHeaders)
+        writeHead(exchange, status, headers)
         exchange.responded = true
         exchange.output.write(bytes)
     }
@@ -433,7 +577,7 @@ class LocalWebServer(
         exchange.output.write(builder.toString().toByteArray(StandardCharsets.ISO_8859_1))
     }
 
-    private fun readRequest(input: InputStream): Request? {
+    private fun readRequest(input: InputStream, remoteAddress: String): Request? {
         val headerBytes = ByteArrayOutputStream()
         var tail = 0
         while (true) {
@@ -475,6 +619,7 @@ class LocalWebServer(
             path = Uri.decode(rawPath).ifEmpty { "/" },
             query = query,
             headers = headers,
+            remoteAddress = remoteAddress,
         )
     }
 
@@ -604,12 +749,15 @@ class LocalWebServer(
         200 -> "OK"
         206 -> "Partial Content"
         400 -> "Bad Request"
+        401 -> "Unauthorized"
+        403 -> "Forbidden"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
         409 -> "Conflict"
         411 -> "Length Required"
         413 -> "Payload Too Large"
         416 -> "Range Not Satisfiable"
+        429 -> "Too Many Requests"
         else -> "Internal Server Error"
     }
 
@@ -640,6 +788,7 @@ class LocalWebServer(
         val path: String,
         val query: Map<String, String>,
         val headers: Map<String, String>,
+        val remoteAddress: String,
     ) {
         val contentLength: Long?
             get() = headers["content-length"]?.toLongOrNull()
@@ -655,5 +804,7 @@ class LocalWebServer(
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_JSON_BODY_BYTES = 1024L * 1024L
         private const val SOCKET_TIMEOUT_MS = 30_000
+        private const val SESSION_COOKIE = "libreshare_session"
+        private const val SESSION_MAX_AGE_SECONDS = 24 * 60 * 60
     }
 }

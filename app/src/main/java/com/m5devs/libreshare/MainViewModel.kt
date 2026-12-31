@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import com.m5devs.libreshare.apps.AppCatalogRepository
 import com.m5devs.libreshare.apps.AppEntry
 import com.m5devs.libreshare.apps.AppNaming
+import com.m5devs.libreshare.auth.AuthMode
+import com.m5devs.libreshare.auth.AuthSnapshot
 import com.m5devs.libreshare.media.MediaCategory
 import com.m5devs.libreshare.media.MediaItem
 import com.m5devs.libreshare.media.MediaStoreRepository
@@ -70,6 +72,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val addingFiles: StateFlow<Boolean> = _service
         .flatMapLatest { it?.addingFiles ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val authState: StateFlow<AuthSnapshot> = _service
+        .flatMapLatest { it?.authState ?: flowOf(AuthSnapshot.empty()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSnapshot.empty())
 
     private val _storageInfo = MutableStateFlow(StorageInfo(totalBytes = 0L, availableBytes = 0L))
     val storageInfo: StateFlow<StorageInfo> = _storageInfo.asStateFlow()
@@ -137,6 +143,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         val service = _service.value
         if (service != null) service.addFiles(uris) else pendingFiles.addAll(uris)
+    }
+
+    fun setAuthMode(mode: AuthMode) {
+        _service.value?.setAuthMode(mode)
+    }
+
+    fun regeneratePin() {
+        _service.value?.regeneratePin()
+    }
+
+    fun approveRequest(requestId: String) {
+        _service.value?.approveRequest(requestId)
+    }
+
+    fun denyRequest(requestId: String) {
+        _service.value?.denyRequest(requestId)
+    }
+
+    fun revokeSession(token: String) {
+        _service.value?.revokeSession(token)
+    }
+
+    fun revokeAllSessions() {
+        _service.value?.revokeAllSessions()
     }
 
     fun refreshStorage() {

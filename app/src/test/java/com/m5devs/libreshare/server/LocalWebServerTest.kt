@@ -2,6 +2,9 @@ package com.m5devs.libreshare.server
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.m5devs.libreshare.auth.AuthManager
+import com.m5devs.libreshare.auth.AuthMode
+import com.m5devs.libreshare.auth.InMemoryAuthSettings
 import com.m5devs.libreshare.storage.StorageInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,12 +33,14 @@ class LocalWebServerTest {
         context = ApplicationProvider.getApplicationContext()
         context.filesDir.deleteRecursively()
         context.filesDir.mkdirs()
+        val auth = AuthManager(InMemoryAuthSettings(AuthMode.OPEN))
         server = LocalWebServer(
             context = context,
             store = SharedFileStore(context),
             requestedPort = 0,
             hostName = { "test-host" },
             storageInfoProvider = { StorageInfo(totalBytes = 1_000L, availableBytes = 400L) },
+            auth = auth,
         )
         assertTrue(server.start())
     }
@@ -43,6 +48,132 @@ class LocalWebServerTest {
     @After
     fun tearDown() {
         server.stop()
+    }
+
+    @Test
+    fun openModeNeedsNoAuthentication() {
+        assertEquals(200, call("/api/files").code)
+        assertEquals(200, call("/api/storage").code)
+    }
+
+    @Test
+    fun pinModeProtectsApiButLeavesStaticAndPingPublic() {
+        startServer(AuthManager(InMemoryAuthSettings(AuthMode.PIN)))
+
+        assertEquals(401, call("/api/files").code)
+        assertEquals(401, call("/api/storage").code)
+        assertEquals(401, call("/api/text").code)
+        assertEquals(200, call("/").code)
+        assertEquals(200, call("/api/ping").code)
+    }
+
+    @Test
+    fun pinLockoutReturnsTooManyRequests() {
+        val pinAuth = AuthManager(InMemoryAuthSettings(AuthMode.PIN))
+        startServer(pinAuth)
+        val wrongPin = if (pinAuth.pin == "000000") "000001" else "000000"
+
+        var response = call(
+            "/api/auth/pin",
+            method = "POST",
+            body = JSONObject().put("pin", wrongPin).toString().toByteArray(),
+            headers = mapOf("Content-Type" to "application/json"),
+        )
+        repeat(4) {
+            response = call(
+                "/api/auth/pin",
+                method = "POST",
+                body = JSONObject().put("pin", wrongPin).toString().toByteArray(),
+                headers = mapOf("Content-Type" to "application/json"),
+            )
+        }
+
+        assertEquals(429, response.code)
+        assertTrue(JSONObject(String(response.body, Charsets.UTF_8)).getInt("retryAfter") > 0)
+    }
+
+    @Test
+    fun pinLoginUnlocksStorageUploadDownloadAndText() {
+        val pinAuth = AuthManager(InMemoryAuthSettings(AuthMode.PIN))
+        startServer(pinAuth)
+
+        val login = loginWithPin(pinAuth.pin)
+        val cookieHeaders = mapOf("Cookie" to login.cookie)
+        assertEquals(200, call("/api/storage", headers = cookieHeaders).code)
+        assertEquals(
+            200,
+            call(
+                "/api/files",
+                headers = mapOf("Authorization" to "Bearer ${login.token}"),
+            ).code,
+        )
+
+        val init = call(
+            "/api/upload/init",
+            method = "POST",
+            body = JSONObject().put("name", "authed.txt").put("size", 5).toString().toByteArray(),
+            headers = cookieHeaders + mapOf("Content-Type" to "application/json"),
+        )
+        assertEquals(200, init.code)
+        val uploadId = JSONObject(String(init.body, Charsets.UTF_8)).getString("uploadId")
+
+        val chunk = call(
+            "/api/upload/chunk",
+            method = "POST",
+            body = "hello".toByteArray(),
+            headers = cookieHeaders + mapOf(
+                "X-Upload-Id" to uploadId,
+                "X-Chunk-Offset" to "0",
+                "X-Total-Bytes" to "5",
+            ),
+        )
+        assertEquals(200, chunk.code)
+
+        val files = JSONArray(String(call("/api/files", headers = cookieHeaders).body, Charsets.UTF_8))
+        assertEquals(1, files.length())
+        val fileId = files.getJSONObject(0).getString("id")
+        val download = call("/api/download/$fileId", headers = cookieHeaders)
+        assertEquals(200, download.code)
+        assertEquals("hello", String(download.body, Charsets.UTF_8))
+
+        val textPost = call(
+            "/api/text",
+            method = "POST",
+            body = """{"text":"authed text"}""".toByteArray(),
+            headers = cookieHeaders + mapOf("Content-Type" to "application/json"),
+        )
+        assertEquals(200, textPost.code)
+        assertEquals(
+            "authed text",
+            JSONObject(String(call("/api/text", headers = cookieHeaders).body, Charsets.UTF_8))
+                .getString("text"),
+        )
+    }
+
+    @Test
+    fun approvalRequestCreatesSessionAfterHostApproves() {
+        val approvalAuth = AuthManager(InMemoryAuthSettings(AuthMode.APPROVAL))
+        startServer(approvalAuth)
+
+        val request = call(
+            "/api/auth/request-approval",
+            method = "POST",
+            body = """{"deviceLabel":"Test browser"}""".toByteArray(),
+            headers = mapOf("Content-Type" to "application/json"),
+        )
+        assertEquals(200, request.code)
+        val requestId = JSONObject(String(request.body, Charsets.UTF_8)).getString("requestId")
+
+        val pending = call("/api/auth/poll-approval?requestId=$requestId")
+        assertEquals("pending", JSONObject(String(pending.body, Charsets.UTF_8)).getString("status"))
+
+        assertTrue(approvalAuth.approve(requestId))
+        val approved = call("/api/auth/poll-approval?requestId=$requestId")
+        assertEquals("approved", JSONObject(String(approved.body, Charsets.UTF_8)).getString("status"))
+        val cookie = approved.setCookie?.substringBefore(';')
+        assertTrue(cookie != null)
+
+        assertEquals(200, call("/api/files", headers = mapOf("Cookie" to cookie!!)).code)
     }
 
     @Test
@@ -179,6 +310,37 @@ class LocalWebServerTest {
         assertEquals(404, response.code)
     }
 
+    private fun startServer(newAuth: AuthManager) {
+        server.stop()
+        server = LocalWebServer(
+            context = context,
+            store = SharedFileStore(context),
+            requestedPort = 0,
+            hostName = { "test-host" },
+            storageInfoProvider = { StorageInfo(totalBytes = 1_000L, availableBytes = 400L) },
+            auth = newAuth,
+        )
+        assertTrue(server.start())
+    }
+
+    private fun loginWithPin(pin: String): LoginResponse {
+        val response = call(
+            "/api/auth/pin",
+            method = "POST",
+            body = JSONObject().put("pin", pin).toString().toByteArray(),
+            headers = mapOf("Content-Type" to "application/json"),
+        )
+        assertEquals(200, response.code)
+        val json = JSONObject(String(response.body, Charsets.UTF_8))
+        val cookieHeader = response.setCookie
+        assertTrue(cookieHeader != null)
+        assertTrue(cookieHeader!!.contains("HttpOnly"))
+        assertTrue(cookieHeader.contains("SameSite=Lax"))
+        return LoginResponse(cookieHeader.substringBefore(';'), json.getString("token"))
+    }
+
+    private data class LoginResponse(val cookie: String, val token: String)
+
     private fun initUpload(name: String, size: Long): String {
         val response = call(
             "/api/upload/init",
@@ -212,6 +374,7 @@ class LocalWebServerTest {
         val body: ByteArray,
         val contentType: String?,
         val contentRange: String?,
+        val setCookie: String?,
     )
 
     private fun call(
@@ -238,6 +401,7 @@ class LocalWebServerTest {
             body = responseBody,
             contentType = connection.contentType,
             contentRange = connection.getHeaderField("Content-Range"),
+            setCookie = connection.getHeaderField("Set-Cookie"),
         )
         connection.disconnect()
         return response

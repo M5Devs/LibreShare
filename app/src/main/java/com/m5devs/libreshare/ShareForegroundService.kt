@@ -18,6 +18,10 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.m5devs.libreshare.auth.AuthManager
+import com.m5devs.libreshare.auth.AuthMode
+import com.m5devs.libreshare.auth.AuthSnapshot
+import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.server.SharedFileStore
@@ -50,6 +54,10 @@ class ShareForegroundService : Service() {
     private lateinit var store: SharedFileStore
     private lateinit var server: LocalWebServer
     private lateinit var wifi: WifiDirectManager
+    private lateinit var auth: AuthManager
+
+    val authState: StateFlow<AuthSnapshot>
+        get() = auth.state
 
     private val _serverRunning = MutableStateFlow(false)
     val serverRunning: StateFlow<Boolean> = _serverRunning.asStateFlow()
@@ -79,11 +87,22 @@ class ShareForegroundService : Service() {
         store = SharedFileStore(applicationContext)
         _files.value = store.list()
         store.onChange = { refreshFiles() }
-        server = LocalWebServer(applicationContext, store, hostName = { deviceName() })
+        auth = AuthManager(SharedPreferencesAuthSettings(applicationContext))
+        server = LocalWebServer(
+            applicationContext,
+            store,
+            hostName = { deviceName() },
+            auth = auth,
+        )
         wifi = WifiDirectManager(applicationContext)
         createNotificationChannel()
         scope.launch {
             wifi.state.collect { state -> onWifiState(state) }
+        }
+        scope.launch {
+            auth.state.collect {
+                if (foregroundStarted) ensureForeground()
+            }
         }
     }
 
@@ -140,6 +159,36 @@ class ShareForegroundService : Service() {
                 refreshFiles()
             }
         }
+    }
+
+    fun setAuthMode(mode: AuthMode) {
+        auth.setMode(mode)
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun regeneratePin() {
+        auth.regeneratePin()
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun approveRequest(requestId: String) {
+        auth.approve(requestId)
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun denyRequest(requestId: String) {
+        auth.deny(requestId)
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun revokeSession(token: String) {
+        auth.revokeSession(token)
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun revokeAllSessions() {
+        auth.revokeAll()
+        if (foregroundStarted) ensureForeground()
     }
 
     private fun onWifiState(state: WifiDirectState) {
@@ -282,6 +331,21 @@ class ShareForegroundService : Service() {
                 text = getString(R.string.notification_text_starting)
             }
         }
+        val pendingRequests = auth.state.value.pendingCount
+        val notificationTitle = if (pendingRequests > 0) {
+            getString(R.string.notification_title_approval)
+        } else {
+            title
+        }
+        val notificationText = if (pendingRequests > 0) {
+            resources.getQuantityString(
+                R.plurals.notification_pending_requests,
+                pendingRequests,
+                pendingRequests,
+            ) + " • " + text
+        } else {
+            text
+        }
         val stopIntent = PendingIntent.getService(
             this,
             REQUEST_STOP,
@@ -298,9 +362,9 @@ class ShareForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle(notificationTitle)
+            .setContentText(notificationText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notificationText))
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

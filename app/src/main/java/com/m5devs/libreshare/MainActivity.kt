@@ -85,6 +85,7 @@ import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.ui.AppsScreen
 import com.m5devs.libreshare.ui.LibreShareTheme
 import com.m5devs.libreshare.ui.MediaScreen
+import com.m5devs.libreshare.ui.SecurityCard
 import com.m5devs.libreshare.ui.StorageCard
 import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +265,7 @@ private fun ShareTab(
     val files by viewModel.files.collectAsStateWithLifecycle()
     val addingFiles by viewModel.addingFiles.collectAsStateWithLifecycle()
     val storageInfo by viewModel.storageInfo.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
 
     val clipboard = LocalClipboardManager.current
     val copiedMessage = stringResource(R.string.copied)
@@ -286,6 +288,16 @@ private fun ShareTab(
     ) {
         StatusCard(state)
         StorageCard(storageInfo)
+        SecurityCard(
+            state = authState,
+            onModeChange = viewModel::setAuthMode,
+            onCopyPin = { copy(authState.pin) },
+            onRegeneratePin = viewModel::regeneratePin,
+            onApprove = viewModel::approveRequest,
+            onDeny = viewModel::denyRequest,
+            onRevokeSession = viewModel::revokeSession,
+            onRevokeAll = viewModel::revokeAllSessions,
+        )
 
         Button(
             onClick = {

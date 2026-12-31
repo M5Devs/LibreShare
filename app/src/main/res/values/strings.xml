@@ -59,6 +59,11 @@
     <string name="notification_title_starting">Starting LibreShare</string>
     <string name="notification_text_starting">Preparing the Wi-Fi Direct group…</string>
     <string name="notification_stop">Stop</string>
+    <string name="notification_title_approval">Approval needed</string>
+    <plurals name="notification_pending_requests">
+        <item quantity="one">%1$d device waiting for approval</item>
+        <item quantity="other">%1$d devices waiting for approval</item>
+    </plurals>
 
     <string name="tab_share">Share</string>
     <string name="tab_apps">Apps</string>
@@ -96,6 +101,28 @@
     <string name="media_share_selected">Share selected (%1$d)</string>
     <string name="media_selected_none">Select one or more items to share.</string>
     <string name="media_item_meta">%1$s • %2$s</string>
+
+    <string name="security_title">Access control</string>
+    <string name="security_mode_pin">PIN</string>
+    <string name="security_mode_approval">Approval</string>
+    <string name="security_mode_open">Open</string>
+    <string name="security_pin_hint">Share this 6-digit PIN with people you trust. It changes when the server restarts.</string>
+    <string name="security_pin_regenerate">Regenerate</string>
+    <string name="security_pin_label">Current PIN</string>
+    <string name="security_approval_hint">Approve each device from this phone before it can access files.</string>
+    <string name="security_approval_title">Pending requests</string>
+    <string name="security_no_pending">No pending approval requests.</string>
+    <string name="security_approve">Approve</string>
+    <string name="security_deny">Deny</string>
+    <string name="security_open_hint">No authentication. Anyone on this network can access shared files.</string>
+    <string name="security_sessions_title">Connected devices</string>
+    <plurals name="security_sessions_count">
+        <item quantity="one">%1$d active session</item>
+        <item quantity="other">%1$d active sessions</item>
+    </plurals>
+    <string name="security_no_sessions">No connected devices.</string>
+    <string name="security_disconnect_all">Disconnect all</string>
+    <string name="security_disconnect">Disconnect</string>
     <plurals name="media_shared">
         <item quantity="one">Added %1$d item to shared files</item>
         <item quantity="other">Added %1$d items to shared files</item>

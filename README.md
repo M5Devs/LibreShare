@@ -54,20 +54,23 @@ Release builds are not signed in CI; add a signing config before publishing.
    one joins the Wi-Fi network, the other opens the web app.
 3. Join that Wi-Fi network from another device and open
    `http://192.168.49.1:8080` in a browser.
-4. The embedded server serves the bundled web UI from
+4. Enter the 6-digit PIN shown in the app, or request host approval if the
+   **Approval** mode is selected. The browser then receives an HttpOnly session
+   cookie and can use the file API.
+5. The embedded server serves the bundled web UI from
    `app/src/main/assets/web/` and exposes the JSON API it uses.
-5. `ShareForegroundService` keeps the group and server alive while the screen is
+6. `ShareForegroundService` keeps the group and server alive while the screen is
    off or the app is in the background, holding a partial wake lock and a
    high-performance Wi-Fi lock only while sharing. Its notification shows the
-   SSID/URL and has a **Stop** action.
+   SSID/URL, pending approval count and a **Stop** action.
 
 The local web server starts and stops with the Wi-Fi Direct group. It can also
 be toggled independently from the server switch.
 
 The app also has three tabs:
 
-- **Share** — connection details, QR codes, storage usage, server controls and
-  the shared file list.
+- **Share** — connection details, QR codes, storage usage, access control,
+  server controls and the shared file list.
 - **Apps** — launchable installed apps with search and an optional system-app
   filter. Sharing copies the app's base APK into `SharedFileStore`; split APKs
   are marked and only the base APK is shared.
@@ -75,14 +78,39 @@ The app also has three tabs:
   and multi-select sharing. Media permissions are requested only when this tab
   is opened, with a retry button and a system-picker fallback if denied.
 
+### Access control
+
+The **Security** card in the Share tab controls who can use the web API:
+
+- **PIN** (default) — a random 6-digit PIN is generated for each server session.
+  Entering it creates an HttpOnly session. The PIN can be copied or regenerated;
+  regenerating invalidates every existing session.
+- **Approval** — a browser submits a join request with its device label, IP and
+  User-Agent. The request appears in the app (and in the foreground notification)
+  until the host taps **Approve** or **Deny**.
+- **Open** — no authentication. Anyone on the network can access shared files;
+  use this only when the network itself is trusted.
+
+Session tokens are 32 random bytes encoded as URL-safe Base64. They are accepted
+as an `HttpOnly; SameSite=Lax` cookie or as `Authorization: Bearer <token>`.
+Active sessions show their client label and IP, with individual disconnect and
+**Disconnect all** actions. After five failed PIN attempts from one IP, that IP
+is locked out for 60 seconds and receives `429 Too Many Requests`.
+
 ### HTTP API
 
-The native server implements the endpoints used by the bundled web UI:
+The native server implements the endpoints used by the bundled web UI. Static
+assets and `/api/ping` are public; all file, upload, download, ZIP, text and
+storage endpoints require a session unless **Open** mode is selected.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/`, `/manifest.json` | Web UI and PWA manifest |
-| `GET` | `/api/ping` | Host name/health check |
+| `GET` | `/api/ping` | Host name/health check (public) |
+| `POST` | `/api/auth/pin` | Validate PIN and set session cookie |
+| `POST` | `/api/auth/request-approval` | Request host approval |
+| `GET` | `/api/auth/poll-approval` | Poll approval status |
+| `POST` | `/api/auth/logout` | Revoke the current session |
 | `GET` | `/api/storage` | Internal storage totals and free space |
 | `GET` | `/api/files` | Shared file list |
 | `GET` | `/api/download/{id}` | Download one file (supports `Range`) |
@@ -110,6 +138,7 @@ app/src/main/
 │   ├── MainViewModel.kt          Service binding, apps/media/storage state
 │   ├── ShareForegroundService.kt Server/Wi-Fi lifecycle, locks, notification
 │   ├── SharePermissions.kt       Per-API runtime permission sets
+│   ├── auth/                     PIN/approval sessions, settings, rate limits
 │   ├── apps/                     Installed app catalog + safe APK names
 │   ├── media/                    MediaStore images/videos/audio repository
 │   ├── storage/                  StatFs snapshot + byte formatting
@@ -128,10 +157,9 @@ app/src/main/
 - The foreground service uses the `dataSync` type. Android 15+ may impose a
   time limit on `dataSync` foreground services; very long transfers should be
   watched in that version.
-- PIN/approval authentication is intentionally permissive for now: joining the
-  Wi-Fi Direct network is the access boundary. The web UI's auth endpoints
-  respond successfully so it does not show a lock screen. Add a PIN flow before
-  treating the group as private.
+- Session state is held in memory for the lifetime of the sharing service. The
+  selected auth mode is persisted, but PINs and sessions are intentionally
+  regenerated when the service starts again.
 - `eruda.min.js` is only served from debug builds.
 - Files received over HTTP are staged under the app's private `files/share/`
   directory while uploading. Completed uploads are also copied to
