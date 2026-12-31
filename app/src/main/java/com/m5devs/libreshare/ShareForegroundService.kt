@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Owns the local web server, the Wi-Fi Direct group and the device locks so a
@@ -119,6 +120,20 @@ class ShareForegroundService : Service() {
             try {
                 withContext(Dispatchers.IO) {
                     uris.forEach { store.addFromUri(it) }
+                }
+            } finally {
+                _addingFiles.value = false
+                refreshFiles()
+            }
+        }
+    }
+
+    fun addFile(file: File, fileName: String, mimeType: String) {
+        scope.launch {
+            _addingFiles.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    store.addFromFile(file, fileName, mimeType)
                 }
             } finally {
                 _addingFiles.value = false

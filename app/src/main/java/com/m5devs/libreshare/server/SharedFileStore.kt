@@ -131,6 +131,38 @@ class SharedFileStore(private val context: Context) {
         return shared
     }
 
+    fun addFromFile(source: File, displayName: String, mimeType: String): SharedFile? {
+        if (!source.isFile || !source.canRead()) return null
+        val safeName = sanitizeName(displayName)
+        val target = synchronized(lock) { uniqueFile(safeName) }
+        val copied = runCatching {
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!copied) {
+            target.delete()
+            return null
+        }
+
+        val shared = SharedFile(
+            id = newId(),
+            name = safeName,
+            size = target.length(),
+            type = mimeType,
+            uploadedAt = System.currentTimeMillis(),
+            path = target.absolutePath,
+        )
+        synchronized(lock) {
+            files.add(0, shared)
+            saveIndexLocked()
+        }
+        onChange?.invoke()
+        return shared
+    }
+
     fun initUpload(name: String, totalBytes: Long): String {
         if (totalBytes < 0 || totalBytes > MAX_UPLOAD_BYTES) {
             throw UploadTooLargeException("File exceeds the ${MAX_UPLOAD_BYTES / GIB} GiB limit")

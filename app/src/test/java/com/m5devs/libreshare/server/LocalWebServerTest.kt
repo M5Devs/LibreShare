@@ -2,6 +2,7 @@ package com.m5devs.libreshare.server
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.m5devs.libreshare.storage.StorageInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -34,6 +35,7 @@ class LocalWebServerTest {
             store = SharedFileStore(context),
             requestedPort = 0,
             hostName = { "test-host" },
+            storageInfoProvider = { StorageInfo(totalBytes = 1_000L, availableBytes = 400L) },
         )
         assertTrue(server.start())
     }
@@ -41,6 +43,17 @@ class LocalWebServerTest {
     @After
     fun tearDown() {
         server.stop()
+    }
+
+    @Test
+    fun exposesStorageInfo() {
+        val response = call("/api/storage")
+
+        assertEquals(200, response.code)
+        val json = JSONObject(String(response.body, Charsets.UTF_8))
+        assertEquals(1_000L, json.getLong("totalBytes"))
+        assertEquals(400L, json.getLong("availableBytes"))
+        assertEquals(600L, json.getLong("usedBytes"))
     }
 
     @Test

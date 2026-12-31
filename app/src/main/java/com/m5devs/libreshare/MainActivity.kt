@@ -30,7 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.PermMedia
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,9 +57,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,10 +78,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.m5devs.libreshare.media.MediaCategory
 import com.m5devs.libreshare.qr.QrCodes
 import com.m5devs.libreshare.qr.WifiQr
 import com.m5devs.libreshare.server.SharedFile
+import com.m5devs.libreshare.ui.AppsScreen
 import com.m5devs.libreshare.ui.LibreShareTheme
+import com.m5devs.libreshare.ui.MediaScreen
+import com.m5devs.libreshare.ui.StorageCard
 import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -105,6 +117,17 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris: List<Uri> -> viewModel.addFiles(uris) }
 
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        val category = viewModel.mediaCategory.value
+        if (SharePermissions.hasMedia(this, category)) {
+            viewModel.loadMedia(category, force = true)
+        } else {
+            viewModel.onMediaPermissionDenied()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -114,6 +137,8 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onStartSharing = ::requestPermissionsAndStart,
                     onAddFiles = { filePicker.launch(arrayOf("*/*")) },
+                    onEnsureMediaPermission = ::ensureMediaPermission,
+                    onOpenSystemPicker = { filePicker.launch(arrayOf("*/*")) },
                 )
             }
         }
@@ -125,6 +150,14 @@ class MainActivity : ComponentActivity() {
             viewModel.startGroup()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun ensureMediaPermission(category: MediaCategory) {
+        if (SharePermissions.hasMedia(this, category)) {
+            viewModel.loadMedia(category, force = true)
+        } else {
+            mediaPermissionLauncher.launch(SharePermissions.mediaFor(category))
         }
     }
 }
@@ -142,6 +175,87 @@ private fun LibreShareScreen(
     viewModel: MainViewModel,
     onStartSharing: () -> Unit,
     onAddFiles: () -> Unit,
+    onEnsureMediaPermission: (MediaCategory) -> Unit,
+    onOpenSystemPicker: () -> Unit,
+) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val showMessage: (String) -> Unit = { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(
+                            when (selectedTab) {
+                                1 -> R.string.apps_title
+                                2 -> R.string.media_title
+                                else -> R.string.app_name
+                            },
+                        ),
+                    )
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_share)) },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_apps)) },
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_media)) },
+                )
+            }
+        },
+    ) { padding ->
+        when (selectedTab) {
+            1 -> AppsTab(
+                viewModel = viewModel,
+                modifier = Modifier.padding(padding),
+                onMessage = showMessage,
+            )
+            2 -> MediaTab(
+                viewModel = viewModel,
+                modifier = Modifier.padding(padding),
+                onEnsureMediaPermission = onEnsureMediaPermission,
+                onOpenSystemPicker = onOpenSystemPicker,
+                onMessage = showMessage,
+            )
+            else -> ShareTab(
+                viewModel = viewModel,
+                modifier = Modifier.padding(padding),
+                onStartSharing = onStartSharing,
+                onAddFiles = onAddFiles,
+                onMessage = showMessage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareTab(
+    viewModel: MainViewModel,
+    modifier: Modifier,
+    onStartSharing: () -> Unit,
+    onAddFiles: () -> Unit,
+    onMessage: (String) -> Unit,
 ) {
     val state by viewModel.wifiState.collectAsStateWithLifecycle()
     val serverRunning by viewModel.serverRunning.collectAsStateWithLifecycle()
@@ -149,94 +263,159 @@ private fun LibreShareScreen(
     val serverError by viewModel.serverError.collectAsStateWithLifecycle()
     val files by viewModel.files.collectAsStateWithLifecycle()
     val addingFiles by viewModel.addingFiles.collectAsStateWithLifecycle()
+    val storageInfo by viewModel.storageInfo.collectAsStateWithLifecycle()
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val copiedMessage = stringResource(R.string.copied)
     val context = LocalContext.current
     val showStorageHint = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
         !SharePermissions.hasLegacyStorage(context)
 
+    LaunchedEffect(Unit) { viewModel.refreshStorage() }
+
     val copy: (String) -> Unit = { value ->
         clipboard.setText(AnnotatedString(value))
-        scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+        onMessage(copiedMessage)
     }
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Column(
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        StatusCard(state)
+        StorageCard(storageInfo)
+
+        Button(
+            onClick = {
+                if (state is WifiDirectState.Active) viewModel.stopEverything() else onStartSharing()
+            },
+            enabled = state !is WifiDirectState.Starting,
             modifier = Modifier
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .fillMaxWidth()
+                .height(52.dp),
+            colors = if (state is WifiDirectState.Active) {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
+            } else {
+                ButtonDefaults.buttonColors()
+            },
         ) {
-            StatusCard(state)
-
-            Button(
-                onClick = {
-                    if (state is WifiDirectState.Active) viewModel.stopEverything() else onStartSharing()
-                },
-                enabled = state !is WifiDirectState.Starting,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                colors = if (state is WifiDirectState.Active) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    )
-                } else {
-                    ButtonDefaults.buttonColors()
-                },
-            ) {
-                Text(
-                    stringResource(
-                        if (state is WifiDirectState.Active) R.string.action_stop else R.string.action_start,
-                    ),
-                )
-            }
-
-            if (state is WifiDirectState.Active) {
-                val active = state as WifiDirectState.Active
-                val url = "http://${active.hostIp}:$serverPort"
-                ConnectionCard(
-                    ssid = active.ssid,
-                    passphrase = active.passphrase,
-                    url = url,
-                    onCopy = copy,
-                )
-                QrCodesCard(
-                    ssid = active.ssid,
-                    passphrase = active.passphrase,
-                    url = url,
-                )
-            }
-
-            ServerCard(
-                running = serverRunning,
-                port = serverPort,
-                error = serverError,
-                onToggle = viewModel::setServerEnabled,
-            )
-
-            FilesCard(
-                files = files,
-                addingFiles = addingFiles,
-                showStorageHint = showStorageHint,
-                onAddFiles = onAddFiles,
-            )
-
             Text(
-                text = stringResource(R.string.hint_connect),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                stringResource(
+                    if (state is WifiDirectState.Active) R.string.action_stop else R.string.action_start,
+                ),
             )
         }
+
+        if (state is WifiDirectState.Active) {
+            val active = state as WifiDirectState.Active
+            val url = "http://${active.hostIp}:$serverPort"
+            ConnectionCard(
+                ssid = active.ssid,
+                passphrase = active.passphrase,
+                url = url,
+                onCopy = copy,
+            )
+            QrCodesCard(
+                ssid = active.ssid,
+                passphrase = active.passphrase,
+                url = url,
+            )
+        }
+
+        ServerCard(
+            running = serverRunning,
+            port = serverPort,
+            error = serverError,
+            onToggle = viewModel::setServerEnabled,
+        )
+
+        FilesCard(
+            files = files,
+            addingFiles = addingFiles,
+            showStorageHint = showStorageHint,
+            onAddFiles = onAddFiles,
+        )
+
+        Text(
+            text = stringResource(R.string.hint_connect),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
+
+@Composable
+private fun AppsTab(
+    viewModel: MainViewModel,
+    modifier: Modifier,
+    onMessage: (String) -> Unit,
+) {
+    val apps by viewModel.apps.collectAsStateWithLifecycle()
+    val loading by viewModel.appsLoading.collectAsStateWithLifecycle()
+    val includeSystem by viewModel.includeSystemApps.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) { viewModel.loadApps() }
+
+    AppsScreen(
+        apps = apps,
+        loading = loading,
+        includeSystem = includeSystem,
+        onIncludeSystemChange = viewModel::setIncludeSystemApps,
+        onShare = { entry ->
+            viewModel.shareApp(entry)
+            onMessage(context.getString(R.string.apps_shared, entry.label))
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun MediaTab(
+    viewModel: MainViewModel,
+    modifier: Modifier,
+    onEnsureMediaPermission: (MediaCategory) -> Unit,
+    onOpenSystemPicker: () -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val category by viewModel.mediaCategory.collectAsStateWithLifecycle()
+    val items by viewModel.mediaItems.collectAsStateWithLifecycle()
+    val loading by viewModel.mediaLoading.collectAsStateWithLifecycle()
+    val permissionDenied by viewModel.mediaPermissionDenied.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        if (!permissionDenied) onEnsureMediaPermission(category)
+    }
+
+    MediaScreen(
+        category = category,
+        items = items,
+        loading = loading,
+        permissionDenied = permissionDenied,
+        onCategorySelected = { selected ->
+            viewModel.selectMediaCategory(selected)
+            onEnsureMediaPermission(selected)
+        },
+        onRetry = { onEnsureMediaPermission(category) },
+        onOpenPicker = onOpenSystemPicker,
+        onShare = { selected ->
+            viewModel.shareMedia(selected)
+            onMessage(
+                context.resources.getQuantityString(
+                    R.plurals.media_shared,
+                    selected.size,
+                    selected.size,
+                ),
+            )
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable

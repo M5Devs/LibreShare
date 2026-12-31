@@ -18,7 +18,8 @@ the platform APIs, which keeps the APK small and gives direct access to
 
 On Android 13+ allow notifications so the ongoing transfer notification and its
 **Stop** action stay visible. On Android 7–9 grant storage permission if you want
-completed uploads copied to `Downloads/LibreShare`.
+completed uploads copied to `Downloads/LibreShare`. Media access is requested
+lazily from the **Media** tab and never blocks Wi-Fi Direct sharing.
 
 ## Build
 
@@ -63,6 +64,17 @@ Release builds are not signed in CI; add a signing config before publishing.
 The local web server starts and stops with the Wi-Fi Direct group. It can also
 be toggled independently from the server switch.
 
+The app also has three tabs:
+
+- **Share** — connection details, QR codes, storage usage, server controls and
+  the shared file list.
+- **Apps** — launchable installed apps with search and an optional system-app
+  filter. Sharing copies the app's base APK into `SharedFileStore`; split APKs
+  are marked and only the base APK is shared.
+- **Media** — images, videos and audio from `MediaStore`, with category chips
+  and multi-select sharing. Media permissions are requested only when this tab
+  is opened, with a retry button and a system-picker fallback if denied.
+
 ### HTTP API
 
 The native server implements the endpoints used by the bundled web UI:
@@ -71,6 +83,7 @@ The native server implements the endpoints used by the bundled web UI:
 | --- | --- | --- |
 | `GET` | `/`, `/manifest.json` | Web UI and PWA manifest |
 | `GET` | `/api/ping` | Host name/health check |
+| `GET` | `/api/storage` | Internal storage totals and free space |
 | `GET` | `/api/files` | Shared file list |
 | `GET` | `/api/download/{id}` | Download one file (supports `Range`) |
 | `GET` | `/api/download-all` | Stream all files as a ZIP |
@@ -93,15 +106,18 @@ failed export never loses the file or breaks downloads.
 app/src/main/
 ├── assets/web/          Bundled browser UI (index.html, manifest, eruda)
 ├── java/com/m5devs/libreshare/
-│   ├── MainActivity.kt           Compose UI, permissions, QR codes, file picker
-│   ├── MainViewModel.kt          Binds the service and exposes its state
+│   ├── MainActivity.kt           Compose navigation, permissions, QR codes
+│   ├── MainViewModel.kt          Service binding, apps/media/storage state
 │   ├── ShareForegroundService.kt Server/Wi-Fi lifecycle, locks, notification
 │   ├── SharePermissions.kt       Per-API runtime permission sets
+│   ├── apps/                     Installed app catalog + safe APK names
+│   ├── media/                    MediaStore images/videos/audio repository
+│   ├── storage/                  StatFs snapshot + byte formatting
 │   ├── export/                   MediaStore/public Downloads export + naming
 │   ├── qr/                       Wi-Fi QR payload and ZXing bitmap generation
 │   ├── server/                   LocalWebServer + resumable SharedFileStore
 │   ├── wifi/                     WifiDirectManager (WifiP2pManager + StateFlow)
-│   └── ui/                       Material 3 theme
+│   └── ui/                       Material 3 theme and tab screens
 └── AndroidManifest.xml           Wi-Fi Direct, service and storage permissions
 ```
 
@@ -125,6 +141,9 @@ app/src/main/
 - On Android 10+ the export uses `MediaStore.Downloads`; no storage permission
   is required. Android 7–9 requires `WRITE_EXTERNAL_STORAGE`, requested when
   sharing starts.
+- The app catalog uses a narrow `<queries>` declaration for launcher activities
+  instead of broad package visibility. Split APKs are not reconstructed; only
+  the base APK is copied and the row explains this.
 
 ## License
 

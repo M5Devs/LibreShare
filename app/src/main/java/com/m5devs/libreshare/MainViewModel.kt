@@ -9,16 +9,30 @@ import android.net.Uri
 import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.m5devs.libreshare.apps.AppCatalogRepository
+import com.m5devs.libreshare.apps.AppEntry
+import com.m5devs.libreshare.apps.AppNaming
+import com.m5devs.libreshare.media.MediaCategory
+import com.m5devs.libreshare.media.MediaItem
+import com.m5devs.libreshare.media.MediaStoreRepository
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
+import com.m5devs.libreshare.storage.StorageInfo
+import com.m5devs.libreshare.storage.StorageInfoProvider
 import com.m5devs.libreshare.wifi.WifiDirectState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -26,6 +40,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     private val _service = MutableStateFlow<ShareForegroundService?>(null)
     private val pendingFiles = mutableListOf<Uri>()
+    private val pendingFileShares = mutableListOf<PendingFileShare>()
+    private val storageProvider = StorageInfoProvider(app)
+    private val appRepository = AppCatalogRepository(app)
+    private val mediaRepository = MediaStoreRepository(app)
+
+    private data class PendingFileShare(val file: File, val name: String, val mimeType: String)
 
     val wifiState: StateFlow<WifiDirectState> = _service
         .flatMapLatest { it?.wifiState ?: flowOf(WifiDirectState.Idle) }
@@ -51,6 +71,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { it?.addingFiles ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    private val _storageInfo = MutableStateFlow(StorageInfo(totalBytes = 0L, availableBytes = 0L))
+    val storageInfo: StateFlow<StorageInfo> = _storageInfo.asStateFlow()
+
+    private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
+    val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
+    private val _appsLoading = MutableStateFlow(false)
+    val appsLoading: StateFlow<Boolean> = _appsLoading.asStateFlow()
+    private val _includeSystemApps = MutableStateFlow(false)
+    val includeSystemApps: StateFlow<Boolean> = _includeSystemApps.asStateFlow()
+    private var appsLoadedFor: Boolean? = null
+
+    private val _mediaCategory = MutableStateFlow(MediaCategory.IMAGES)
+    val mediaCategory: StateFlow<MediaCategory> = _mediaCategory.asStateFlow()
+    private val _mediaItems = MutableStateFlow<List<MediaItem>>(emptyList())
+    val mediaItems: StateFlow<List<MediaItem>> = _mediaItems.asStateFlow()
+    private val _mediaLoading = MutableStateFlow(false)
+    val mediaLoading: StateFlow<Boolean> = _mediaLoading.asStateFlow()
+    private val _mediaPermissionDenied = MutableStateFlow(false)
+    val mediaPermissionDenied: StateFlow<Boolean> = _mediaPermissionDenied.asStateFlow()
+    private var loadedMediaCategory: MediaCategory? = null
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? ShareForegroundService.LocalBinder)?.service ?: return
@@ -58,6 +99,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (pendingFiles.isNotEmpty()) {
                 service.addFiles(pendingFiles.toList())
                 pendingFiles.clear()
+            }
+            if (pendingFileShares.isNotEmpty()) {
+                pendingFileShares.forEach { service.addFile(it.file, it.name, it.mimeType) }
+                pendingFileShares.clear()
             }
         }
 
@@ -72,6 +117,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             connection,
             Context.BIND_AUTO_CREATE,
         )
+        refreshStorage()
+        viewModelScope.launch {
+            files.drop(1).collect { refreshStorage() }
+        }
     }
 
     fun startGroup() = ShareForegroundService.startGroup(app)
@@ -88,6 +137,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         val service = _service.value
         if (service != null) service.addFiles(uris) else pendingFiles.addAll(uris)
+    }
+
+    fun refreshStorage() {
+        viewModelScope.launch {
+            _storageInfo.value = withContext(Dispatchers.IO) { storageProvider.snapshot() }
+        }
+    }
+
+    fun setIncludeSystemApps(includeSystem: Boolean) {
+        if (_includeSystemApps.value == includeSystem) return
+        _includeSystemApps.value = includeSystem
+        loadApps(force = true)
+    }
+
+    fun loadApps(force: Boolean = false) {
+        val includeSystem = _includeSystemApps.value
+        if (!force && appsLoadedFor == includeSystem) return
+        viewModelScope.launch {
+            _appsLoading.value = true
+            try {
+                _apps.value = appRepository.load(includeSystem)
+                appsLoadedFor = includeSystem
+            } finally {
+                _appsLoading.value = false
+            }
+        }
+    }
+
+    fun shareApp(entry: AppEntry) {
+        val name = AppNaming.apkFileName(entry.label, entry.versionName)
+        val file = File(entry.sourceDir)
+        val service = _service.value
+        if (service != null) {
+            service.addFile(file, name, AppCatalogRepository.APK_MIME)
+        } else {
+            pendingFileShares += PendingFileShare(file, name, AppCatalogRepository.APK_MIME)
+        }
+    }
+
+    fun selectMediaCategory(category: MediaCategory) {
+        if (_mediaCategory.value == category) return
+        _mediaCategory.value = category
+        loadedMediaCategory = null
+        _mediaItems.value = emptyList()
+        _mediaPermissionDenied.value = false
+    }
+
+    fun loadMedia(category: MediaCategory = _mediaCategory.value, force: Boolean = false) {
+        if (!force && loadedMediaCategory == category) return
+        viewModelScope.launch {
+            _mediaLoading.value = true
+            _mediaPermissionDenied.value = false
+            try {
+                val loaded = mediaRepository.load(category)
+                if (_mediaCategory.value == category) {
+                    _mediaItems.value = loaded
+                    loadedMediaCategory = category
+                }
+            } finally {
+                _mediaLoading.value = false
+            }
+        }
+    }
+
+    fun onMediaPermissionDenied() {
+        _mediaPermissionDenied.value = true
+        _mediaItems.value = emptyList()
+        _mediaLoading.value = false
+    }
+
+    fun shareMedia(items: List<MediaItem>) {
+        addFiles(items.map { it.contentUri })
     }
 
     override fun onCleared() {

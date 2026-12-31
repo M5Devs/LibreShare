@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.m5devs.libreshare.BuildConfig
+import com.m5devs.libreshare.storage.StorageInfo
+import com.m5devs.libreshare.storage.StorageInfoProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +42,9 @@ class LocalWebServer(
     private val store: SharedFileStore,
     private val requestedPort: Int = DEFAULT_PORT,
     private val hostName: () -> String = { "LibreShare" },
+    private val storageInfoProvider: () -> StorageInfo = {
+        StorageInfoProvider(context).snapshot()
+    },
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -169,6 +174,11 @@ class LocalWebServer(
                     exchange,
                     200,
                     JSONObject().put("text", store.sharedText),
+                )
+                path == "/api/storage" -> sendJson(
+                    exchange,
+                    200,
+                    storageInfoProvider().toJson(),
                 )
                 path == "/api/download-all" -> sendDownloadAll(request, exchange)
                 path.startsWith("/api/download/") -> {

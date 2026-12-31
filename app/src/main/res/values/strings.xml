@@ -59,4 +59,45 @@
     <string name="notification_title_starting">Starting LibreShare</string>
     <string name="notification_text_starting">Preparing the Wi-Fi Direct group…</string>
     <string name="notification_stop">Stop</string>
+
+    <string name="tab_share">Share</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_media">Media</string>
+
+    <string name="storage_title">Internal storage</string>
+    <string name="storage_summary">%1$s used of %2$s</string>
+    <string name="storage_available">%1$s available</string>
+    <string name="storage_unavailable">Storage information unavailable.</string>
+
+    <string name="apps_title">Installed apps</string>
+    <string name="apps_search_hint">Search apps</string>
+    <string name="apps_show_system">Show system apps</string>
+    <string name="apps_empty">No apps match this filter.</string>
+    <string name="apps_share">Share</string>
+    <string name="apps_split_note">Split APK: sharing the base APK only</string>
+    <string name="apps_system_tag">System</string>
+    <string name="apps_split_tag">Split APK</string>
+    <string name="apps_shared">Added %1$s to shared files</string>
+    <plurals name="apps_count">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
+
+    <string name="media_title">Media library</string>
+    <string name="media_images">Images</string>
+    <string name="media_videos">Videos</string>
+    <string name="media_audio">Audio</string>
+    <string name="media_permission_title">Media permission needed</string>
+    <string name="media_permission_body">Allow access to this media category to browse and share it. You can also use the system file picker instead.</string>
+    <string name="media_retry">Try again</string>
+    <string name="media_open_picker">Choose files</string>
+    <string name="media_empty">No media found in this category.</string>
+    <string name="media_loading">Loading media…</string>
+    <string name="media_share_selected">Share selected (%1$d)</string>
+    <string name="media_selected_none">Select one or more items to share.</string>
+    <string name="media_item_meta">%1$s • %2$s</string>
+    <plurals name="media_shared">
+        <item quantity="one">Added %1$d item to shared files</item>
+        <item quantity="other">Added %1$d items to shared files</item>
+    </plurals>
 </resources>
