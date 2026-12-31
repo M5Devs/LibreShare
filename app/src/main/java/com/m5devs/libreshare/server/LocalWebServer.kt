@@ -1,0 +1,649 @@
+package com.m5devs.libreshare.server
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import android.webkit.MimeTypeMap
+import com.m5devs.libreshare.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Minimal HTTP/1.1 server that serves the bundled web UI and the JSON API the
+ * page expects. One request per connection keeps the implementation small.
+ */
+class LocalWebServer(
+    private val context: Context,
+    private val store: SharedFileStore,
+    private val requestedPort: Int = DEFAULT_PORT,
+    private val hostName: () -> String = { "LibreShare" },
+) {
+
+    private var serverSocket: ServerSocket? = null
+    private var scope: CoroutineScope? = null
+    private val connectionLimit = Semaphore(MAX_CONNECTIONS)
+
+    val isRunning: Boolean
+        @Synchronized get() = serverSocket != null
+
+    val port: Int
+        @Synchronized get() = serverSocket?.localPort ?: requestedPort
+
+    @Synchronized
+    fun start(): Boolean {
+        if (serverSocket != null) return true
+        return try {
+            val socket = ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(requestedPort))
+            }
+            serverSocket = socket
+            val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scope = serverScope
+            serverScope.launch {
+                while (isActive) {
+                    val client = try {
+                        socket.accept()
+                    } catch (e: IOException) {
+                        break
+                    }
+                    launch {
+                        connectionLimit.withPermit { handle(client) }
+                    }
+                }
+            }
+            true
+        } catch (e: IOException) {
+            Log.e(TAG, "Could not start web server on port $requestedPort", e)
+            serverSocket = null
+            false
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        scope?.cancel()
+        scope = null
+        try {
+            serverSocket?.close()
+        } catch (_: IOException) {
+            // Socket already closed.
+        }
+        serverSocket = null
+    }
+
+    private class Exchange(
+        val input: BufferedInputStream,
+        val output: BufferedOutputStream,
+    ) {
+        var responded = false
+    }
+
+    private fun handle(socket: Socket) {
+        socket.use {
+            socket.soTimeout = SOCKET_TIMEOUT_MS
+            val exchange = Exchange(
+                BufferedInputStream(socket.getInputStream()),
+                BufferedOutputStream(socket.getOutputStream()),
+            )
+            val request = try {
+                readRequest(exchange.input)
+            } catch (e: IOException) {
+                null
+            }
+            if (request == null) {
+                sendJson(exchange, 400, JSONObject().put("error", "Bad request"))
+                exchange.output.flush()
+                return
+            }
+            try {
+                route(request, exchange)
+            } catch (e: Exception) {
+                Log.w(TAG, "Request failed: ${request.method} ${request.path}", e)
+                if (!exchange.responded) {
+                    runCatching {
+                        sendJson(exchange, 500, JSONObject().put("error", "Internal server error"))
+                    }
+                }
+            } finally {
+                runCatching { exchange.output.flush() }
+            }
+        }
+    }
+
+    private fun route(request: Request, exchange: Exchange) {
+        val path = request.path
+        when {
+            request.method == "GET" || request.method == "HEAD" -> when {
+                path == "/" || path == "/index.html" -> serveAsset("index.html", request, exchange)
+                path == "/manifest.json" -> serveAsset(
+                    "manifest.json",
+                    request,
+                    exchange,
+                    "application/manifest+json; charset=utf-8",
+                )
+                path == "/eruda.min.js" -> {
+                    if (BuildConfig.DEBUG) {
+                        serveAsset("eruda.min.js", request, exchange, "application/javascript; charset=utf-8")
+                    } else {
+                        sendJson(exchange, 404, JSONObject().put("error", "Not found"))
+                    }
+                }
+                path == "/api/ping" -> sendJson(
+                    exchange,
+                    200,
+                    JSONObject()
+                        .put("status", "alive")
+                        .put("app", "LibreShare")
+                        .put("host", hostName()),
+                )
+                path == "/api/files" -> {
+                    val files = JSONArray()
+                    store.list().forEach { files.put(it.toJson()) }
+                    sendJson(exchange, 200, files)
+                }
+                path == "/api/text" -> sendJson(
+                    exchange,
+                    200,
+                    JSONObject().put("text", store.sharedText),
+                )
+                path == "/api/download-all" -> sendDownloadAll(request, exchange)
+                path.startsWith("/api/download/") -> {
+                    val id = Uri.decode(path.removePrefix("/api/download/"))
+                    sendFileDownload(id, request, exchange)
+                }
+                path == "/api/upload/status" -> {
+                    val uploadId = request.query["uploadId"] ?: request.query["filename"].orEmpty()
+                    sendJson(
+                        exchange,
+                        200,
+                        JSONObject().put("offset", store.uploadOffset(uploadId)),
+                    )
+                }
+                path == "/api/auth/poll-approval" -> sendJson(
+                    exchange,
+                    200,
+                    JSONObject().put("status", "approved"),
+                )
+                else -> serveAsset(path.removePrefix("/"), request, exchange)
+            }
+
+            request.method == "POST" -> when (path) {
+                "/api/upload/init" -> handleUploadInit(request, exchange)
+                "/api/upload/chunk" -> handleUploadChunk(request, exchange)
+                "/api/upload/cancel" -> {
+                    val uploadId = request.header("x-upload-id")
+                        ?: request.query["uploadId"]
+                        ?: Uri.decode(request.header("x-file-name").orEmpty())
+                    drain(exchange.input, request.contentLength ?: 0)
+                    store.cancelUpload(uploadId)
+                    sendJson(exchange, 200, JSONObject().put("status", "cancelled"))
+                }
+                "/api/text" -> {
+                    val body = readJsonBody(request.contentLength, exchange.input)
+                    val text = body?.optString("text").orEmpty()
+                    store.sharedText = text
+                    sendJson(exchange, 200, JSONObject().put("message", "Text updated").put("text", text))
+                }
+                // No PIN is configured on a freshly created group, so the web UI
+                // is authenticated by being on the network.
+                "/api/auth/pin" -> {
+                    drain(exchange.input, request.contentLength ?: 0)
+                    sendJson(exchange, 200, JSONObject().put("message", "Authenticated"))
+                }
+                "/api/auth/request-approval" -> {
+                    drain(exchange.input, request.contentLength ?: 0)
+                    sendJson(exchange, 200, JSONObject().put("requestId", "local"))
+                }
+                else -> {
+                    drain(exchange.input, request.contentLength ?: 0)
+                    sendJson(exchange, 404, JSONObject().put("error", "Not found"))
+                }
+            }
+
+            else -> sendJson(exchange, 405, JSONObject().put("error", "Method not allowed"))
+        }
+    }
+
+    private fun handleUploadInit(request: Request, exchange: Exchange) {
+        val body = readJsonBody(request.contentLength, exchange.input)
+        if (body == null) {
+            if ((request.contentLength ?: 0) > MAX_JSON_BODY_BYTES) {
+                drain(exchange.input, request.contentLength ?: 0)
+            }
+            sendJson(exchange, 400, JSONObject().put("error", "Invalid init upload request"))
+            return
+        }
+        val name = body.optString("name").ifEmpty { "upload_${System.currentTimeMillis()}.bin" }
+        val total = body.optLong("size", 0)
+        try {
+            val uploadId = store.initUpload(name, total)
+            sendJson(exchange, 200, JSONObject().put("uploadId", uploadId))
+        } catch (e: UploadTooLargeException) {
+            sendJson(exchange, 400, JSONObject().put("error", e.message))
+        }
+    }
+
+    private fun handleUploadChunk(request: Request, exchange: Exchange) {
+        val uploadId = request.header("x-upload-id")
+            ?: Uri.decode(request.header("x-file-name").orEmpty()).ifEmpty {
+                request.query["uploadId"] ?: request.query["filename"].orEmpty()
+            }
+        val offset = request.header("x-chunk-offset")?.toLongOrNull() ?: 0L
+        val total = request.header("x-total-bytes")?.toLongOrNull() ?: 0L
+        val length = request.contentLength
+
+        if (uploadId.isEmpty()) {
+            drain(exchange.input, length ?: 0)
+            sendJson(exchange, 400, JSONObject().put("error", "Missing X-Upload-Id header"))
+            return
+        }
+        if (length == null) {
+            sendJson(exchange, 411, JSONObject().put("error", "Content-Length required"))
+            return
+        }
+
+        try {
+            val result = store.appendChunk(uploadId, offset, total, length, exchange.input)
+            sendJson(
+                exchange,
+                200,
+                JSONObject()
+                    .put("offset", result.offset)
+                    .put("total", result.total)
+                    .put("completed", result.completed),
+            )
+        } catch (e: OffsetMismatchException) {
+            drain(exchange.input, length)
+            sendJson(exchange, 409, JSONObject().put("offset", e.currentOffset))
+        } catch (e: UploadTooLargeException) {
+            drain(exchange.input, length)
+            sendJson(exchange, 413, JSONObject().put("error", e.message))
+        }
+    }
+
+    private fun sendFileDownload(id: String, request: Request, exchange: Exchange) {
+        val shared = store.find(id)
+        if (shared == null) {
+            sendJson(exchange, 404, JSONObject().put("error", "File not found"))
+            return
+        }
+        val file = File(shared.path)
+        if (!file.exists()) {
+            sendJson(exchange, 404, JSONObject().put("error", "File not found on disk"))
+            return
+        }
+        val total = file.length()
+        val range = parseRange(request.header("range"), total)
+        val start = range?.first ?: 0L
+        val end = range?.second ?: (total - 1)
+        val length = if (total == 0L) 0L else end - start + 1
+        val status = if (range != null) 206 else 200
+
+        val headers = linkedMapOf(
+            "Content-Type" to (shared.type.ifEmpty { mimeTypeFor(shared.name) }),
+            "Content-Length" to length.toString(),
+            "Content-Disposition" to contentDisposition(shared.name),
+            "Accept-Ranges" to "bytes",
+            "X-Content-Type-Options" to "nosniff",
+        )
+        if (range != null) headers["Content-Range"] = "bytes $start-$end/$total"
+        writeHead(exchange, status, headers)
+        exchange.responded = true
+        if (request.method == "HEAD" || length == 0L) return
+
+        file.inputStream().use { input ->
+            if (start > 0) input.skipFully(start)
+            copyStream(input, exchange.output, length)
+        }
+    }
+
+    private fun sendDownloadAll(request: Request, exchange: Exchange) {
+        val available = store.list().mapNotNull { shared ->
+            File(shared.path).takeIf { it.exists() }?.let { shared to it }
+        }
+        if (available.isEmpty()) {
+            sendJson(exchange, 400, JSONObject().put("error", "No files available to download"))
+            return
+        }
+
+        if (request.method == "HEAD") {
+            writeHead(
+                exchange,
+                200,
+                linkedMapOf(
+                    "Content-Type" to "application/zip",
+                    "Content-Length" to "0",
+                ),
+            )
+            exchange.responded = true
+            return
+        }
+
+        writeHead(
+            exchange,
+            200,
+            linkedMapOf(
+                "Content-Type" to "application/zip",
+                "Content-Disposition" to "attachment; filename=\"LibreShare_Files.zip\"",
+                "Transfer-Encoding" to "chunked",
+                "X-Content-Type-Options" to "nosniff",
+            ),
+        )
+        exchange.responded = true
+
+        val zip = ZipOutputStream(ChunkedOutputStream(exchange.output))
+        zip.use { output ->
+            val used = mutableSetOf<String>()
+            available.forEachIndexed { index, (shared, file) ->
+                var entryName = shared.name.replace('/', '_').replace('\\', '_').ifEmpty { "file_$index" }
+                while (!used.add(entryName)) entryName = "${index}_$entryName"
+                output.putNextEntry(ZipEntry(entryName))
+                file.inputStream().use { input -> input.copyTo(output) }
+                output.closeEntry()
+            }
+        }
+    }
+
+    private fun serveAsset(
+        relativePath: String,
+        request: Request,
+        exchange: Exchange,
+        contentType: String? = null,
+    ) {
+        if (!isSafeAssetPath(relativePath)) {
+            sendJson(exchange, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        val bytes = try {
+            context.assets.open("$ASSET_ROOT/$relativePath").use { it.readBytes() }
+        } catch (e: IOException) {
+            sendJson(exchange, 404, JSONObject().put("error", "Not found"))
+            return
+        }
+        writeHead(
+            exchange,
+            200,
+            linkedMapOf(
+                "Content-Type" to (contentType ?: mimeTypeFor(relativePath)),
+                "Content-Length" to bytes.size.toString(),
+                "Cache-Control" to "no-cache",
+                "X-Content-Type-Options" to "nosniff",
+            ),
+        )
+        exchange.responded = true
+        if (request.method != "HEAD") exchange.output.write(bytes)
+    }
+
+    private fun sendJson(exchange: Exchange, status: Int, body: Any) {
+        val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
+        writeHead(
+            exchange,
+            status,
+            linkedMapOf(
+                "Content-Type" to "application/json; charset=utf-8",
+                "Content-Length" to bytes.size.toString(),
+                "Cache-Control" to "no-store",
+                "X-Content-Type-Options" to "nosniff",
+            ),
+        )
+        exchange.responded = true
+        exchange.output.write(bytes)
+    }
+
+    private fun writeHead(exchange: Exchange, status: Int, headers: Map<String, String>) {
+        val builder = StringBuilder()
+        builder.append("HTTP/1.1 ").append(status).append(' ').append(statusText(status)).append("\r\n")
+        builder.append("Connection: close\r\n")
+        headers.forEach { (name, value) -> builder.append(name).append(": ").append(value).append("\r\n") }
+        builder.append("\r\n")
+        exchange.output.write(builder.toString().toByteArray(StandardCharsets.ISO_8859_1))
+    }
+
+    private fun readRequest(input: InputStream): Request? {
+        val headerBytes = ByteArrayOutputStream()
+        var tail = 0
+        while (true) {
+            val byte = input.read()
+            if (byte < 0) return null
+            headerBytes.write(byte)
+            if (headerBytes.size() > MAX_HEADER_BYTES) return null
+            tail = (tail shl 8) or byte
+            if (tail == 0x0D0A0D0A) break
+        }
+        val lines = String(headerBytes.toByteArray(), StandardCharsets.ISO_8859_1)
+            .split("\r\n")
+            .filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return null
+
+        val parts = lines.first().split(' ', limit = 3)
+        if (parts.size < 2) return null
+        val method = parts[0].uppercase(Locale.US)
+        val target = parts[1]
+
+        val headers = mutableMapOf<String, String>()
+        for (line in lines.drop(1)) {
+            val separator = line.indexOf(':')
+            if (separator <= 0) continue
+            headers[line.substring(0, separator).trim().lowercase(Locale.US)] =
+                line.substring(separator + 1).trim()
+        }
+
+        val rawPath = target.substringBefore('?')
+        val query = mutableMapOf<String, String>()
+        target.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.forEach { pair ->
+            val key = pair.substringBefore('=')
+            val value = pair.substringAfter('=', "")
+            query[Uri.decode(key)] = Uri.decode(value)
+        }
+
+        return Request(
+            method = method,
+            path = Uri.decode(rawPath).ifEmpty { "/" },
+            query = query,
+            headers = headers,
+        )
+    }
+
+    private fun readJsonBody(length: Long?, input: InputStream): JSONObject? {
+        if (length == null || length <= 0 || length > MAX_JSON_BODY_BYTES) return null
+        val bytes = ByteArray(length.toInt())
+        var read = 0
+        while (read < bytes.size) {
+            val count = input.read(bytes, read, bytes.size - read)
+            if (count < 0) return null
+            read += count
+        }
+        return try {
+            JSONObject(String(bytes, StandardCharsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun drain(input: InputStream, length: Long) {
+        var remaining = length
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        try {
+            while (remaining > 0) {
+                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (read < 0) break
+                remaining -= read
+            }
+        } catch (_: IOException) {
+            // Client went away; nothing left to drain.
+        }
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream, length: Long) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var remaining = length
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            remaining -= read
+        }
+    }
+
+    private fun InputStream.skipFully(count: Long) {
+        var remaining = count
+        while (remaining > 0) {
+            val skipped = skip(remaining)
+            if (skipped <= 0) {
+                if (read() < 0) return
+                remaining--
+            } else {
+                remaining -= skipped
+            }
+        }
+    }
+
+    private fun parseRange(header: String?, total: Long): Pair<Long, Long>? {
+        if (header == null || !header.startsWith("bytes=") || total <= 0) return null
+        val spec = header.removePrefix("bytes=").substringBefore(',')
+        val startText = spec.substringBefore('-').trim()
+        val endText = spec.substringAfter('-', "").trim()
+        return try {
+            when {
+                startText.isEmpty() -> {
+                    val suffix = endText.toLong()
+                    if (suffix <= 0) return null
+                    val start = maxOf(0, total - suffix)
+                    start to (total - 1)
+                }
+                endText.isEmpty() -> {
+                    val start = startText.toLong()
+                    if (start >= total) return null
+                    start to (total - 1)
+                }
+                else -> {
+                    val start = startText.toLong()
+                    val end = minOf(endText.toLong(), total - 1)
+                    if (start > end) return null
+                    start to end
+                }
+            }
+        } catch (_: NumberFormatException) {
+            null
+        }
+    }
+
+    private fun isSafeAssetPath(relativePath: String): Boolean {
+        if (relativePath.isEmpty() || relativePath.contains('\\') || relativePath.contains('\u0000')) {
+            return false
+        }
+        val segments = relativePath.split('/')
+        return segments.none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private fun mimeTypeFor(name: String): String {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (extension) {
+            "html", "htm" -> "text/html; charset=utf-8"
+            "js" -> "application/javascript; charset=utf-8"
+            "css" -> "text/css; charset=utf-8"
+            "json" -> "application/json; charset=utf-8"
+            "webmanifest" -> "application/manifest+json; charset=utf-8"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "ico" -> "image/x-icon"
+            "txt" -> "text/plain; charset=utf-8"
+            "woff" -> "font/woff"
+            "woff2" -> "font/woff2"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                ?: "application/octet-stream"
+        }
+    }
+
+    private fun contentDisposition(name: String): String {
+        val ascii = name.map { char ->
+            if (char.code in 0x20..0x7E && char != '"' && char != '\\') char else '_'
+        }.joinToString("")
+        val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        return "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded"
+    }
+
+    private fun statusText(status: Int): String = when (status) {
+        200 -> "OK"
+        206 -> "Partial Content"
+        400 -> "Bad Request"
+        404 -> "Not Found"
+        405 -> "Method Not Allowed"
+        409 -> "Conflict"
+        411 -> "Length Required"
+        413 -> "Payload Too Large"
+        416 -> "Range Not Satisfiable"
+        else -> "Internal Server Error"
+    }
+
+    private class ChunkedOutputStream(private val output: OutputStream) : OutputStream() {
+        override fun write(byte: Int) = write(byteArrayOf(byte.toByte()), 0, 1)
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            if (length == 0) return
+            output.write(Integer.toHexString(length).toByteArray(StandardCharsets.US_ASCII))
+            output.write(CRLF)
+            output.write(bytes, offset, length)
+            output.write(CRLF)
+        }
+
+        override fun close() {
+            output.write(END_CHUNK)
+            output.flush()
+        }
+
+        companion object {
+            private val CRLF = "\r\n".toByteArray(StandardCharsets.US_ASCII)
+            private val END_CHUNK = "0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+        }
+    }
+
+    private data class Request(
+        val method: String,
+        val path: String,
+        val query: Map<String, String>,
+        val headers: Map<String, String>,
+    ) {
+        val contentLength: Long?
+            get() = headers["content-length"]?.toLongOrNull()
+
+        fun header(name: String): String? = headers[name.lowercase(Locale.US)]
+    }
+
+    companion object {
+        const val DEFAULT_PORT = 8080
+        private const val TAG = "LocalWebServer"
+        private const val ASSET_ROOT = "web"
+        private const val MAX_CONNECTIONS = 16
+        private const val MAX_HEADER_BYTES = 16 * 1024
+        private const val MAX_JSON_BODY_BYTES = 1024L * 1024L
+        private const val SOCKET_TIMEOUT_MS = 30_000
+    }
+}

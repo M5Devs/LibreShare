@@ -1,0 +1,62 @@
+<resources>
+    <string name="app_name">LibreShare</string>
+
+    <string name="status_idle">Idle</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_active">Sharing</string>
+    <string name="status_error">Error</string>
+
+    <string name="status_idle_detail">Start a Wi-Fi Direct group to share files.</string>
+    <string name="status_starting_detail">Creating the Wi-Fi Direct group…</string>
+    <string name="status_active_detail">Group owner — other devices can join this network.</string>
+
+    <string name="action_start">Start sharing</string>
+    <string name="action_stop">Stop sharing</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_add_files">Add files</string>
+
+    <string name="connection_title">Connection</string>
+    <string name="label_network">Network (SSID)</string>
+    <string name="label_passphrase">Passphrase</string>
+    <string name="label_address">Address</string>
+
+    <string name="server_title">Local web server</string>
+    <string name="server_running">Serving on port %1$d</string>
+    <string name="server_stopped">Stopped</string>
+    <string name="server_port_in_use">Port %1$d is already in use</string>
+
+    <string name="files_title">Shared files</string>
+    <string name="files_empty">No files shared yet. Add files or upload from a browser.</string>
+    <plurals name="files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+
+    <string name="hint_connect">Join the Wi-Fi Direct network from another device, then open the address in any browser.</string>
+    <string name="copied">Copied to clipboard</string>
+    <string name="permission_denied">Permission denied — Wi-Fi Direct cannot start.</string>
+    <string name="notification_permission_denied">Sharing will continue, but Android will not show the transfer notification.</string>
+    <string name="storage_permission_denied">Sharing will continue, but completed uploads stay in private storage instead of Downloads.</string>
+
+    <string name="qr_title">Scan to connect</string>
+    <string name="qr_hint">Point another phone\'s camera at a code. Both codes are generated on this device.</string>
+    <string name="qr_join_title">Join Wi-Fi</string>
+    <string name="qr_join_hint">SSID: %1$s</string>
+    <string name="qr_web_title">Open web app</string>
+    <string name="qr_web_hint">%1$s</string>
+
+    <string name="export_saved">Saved to Downloads/LibreShare</string>
+    <string name="export_failed">Private copy kept — Downloads export failed: %1$s</string>
+    <string name="export_storage_hint">Grant storage permission to also save completed uploads in Downloads/LibreShare.</string>
+
+    <string name="notification_channel_name">Sharing service</string>
+    <string name="notification_channel_description">Keeps the LibreShare web server and Wi-Fi Direct group running.</string>
+    <string name="notification_title_sharing">LibreShare is sharing</string>
+    <string name="notification_text_sharing">%1$s • %2$s</string>
+    <string name="notification_title_server">LibreShare server running</string>
+    <string name="notification_text_server">%1$s</string>
+    <string name="notification_text_group_no_server">%1$s • web server stopped</string>
+    <string name="notification_title_starting">Starting LibreShare</string>
+    <string name="notification_text_starting">Preparing the Wi-Fi Direct group…</string>
+    <string name="notification_stop">Stop</string>
+</resources>
