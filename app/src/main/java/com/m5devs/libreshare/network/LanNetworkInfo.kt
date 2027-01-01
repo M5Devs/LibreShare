@@ -27,7 +27,7 @@ object LanNetworkInfo {
             if (!up || runCatching { iface.isLoopback }.getOrDefault(true)) continue
             val name = iface.name.lowercase()
             val interfaceScore = interfaceScore(name)
-            if (interfaceScore < 0) continue
+            if (interfaceScore <= 0) continue
             val addresses = runCatching { iface.inetAddresses }.getOrNull() ?: continue
             while (addresses.hasMoreElements()) {
                 val address = addresses.nextElement()

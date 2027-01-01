@@ -17,7 +17,9 @@ object PeerPinger {
                 connection.readTimeout = timeoutMs
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("Accept", "application/json")
-                connection.responseCode == HttpURLConnection.HTTP_OK
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@runCatching false
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                body.contains("LibreShare") || body.contains("alive")
             } finally {
                 connection.disconnect()
             }

@@ -21,32 +21,47 @@ sealed interface QrPayload {
 object QrPayloadParser {
 
     private const val DEFAULT_PORT = 8080
+    private val schemePrefix = Regex("^([a-zA-Z][a-zA-Z0-9+.\\-]*):")
+    private val validHost = Regex(
+        "^(?:\\[[0-9a-fA-F:.]+\\]|(?:\\d{1,3}\\.){3}\\d{1,3}|" +
+            "[a-zA-Z0-9](?:[a-zA-Z0-9\\-_]*[a-zA-Z0-9])?" +
+            "(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9\\-_]*[a-zA-Z0-9])?)*)$",
+    )
 
     fun parse(raw: String): QrPayload? {
         val value = raw.trim()
         if (value.isEmpty()) return null
         if (value.startsWith("WIFI:", ignoreCase = true)) return parseWifi(value)
-        if (value.contains("://") &&
-            !value.startsWith("http://", ignoreCase = true) &&
-            !value.startsWith("https://", ignoreCase = true)
-        ) {
-            return null
+
+        var candidate = value
+        var explicitScheme: String? = null
+        val match = schemePrefix.find(value)
+        if (match != null) {
+            val scheme = match.groupValues[1].lowercase()
+            val rest = value.substring(match.range.last + 1)
+            val hostPort = Regex("^\\d+(/|$)").containsMatchIn(rest)
+            if (hostPort) {
+                candidate = "http://$value"
+            } else {
+                if (scheme !in setOf("http", "https", "libreshare")) return null
+                explicitScheme = scheme
+                candidate = if (scheme == "libreshare") "http:${rest}" else value
+            }
+        } else {
+            candidate = "http://$value"
         }
 
-        val withScheme = when {
-            value.startsWith("http://", ignoreCase = true) ||
-                value.startsWith("https://", ignoreCase = true) -> value
-            else -> "http://$value"
-        }
-        val uri = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return null
+        val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
         val host = uri.host?.trim().orEmpty()
-        if (host.isEmpty()) return null
+        if (host.isEmpty() || !validHost.matches(host)) return null
+        if (isInvalidIpv4(host)) return null
         val port = when {
             uri.port in 1..65535 -> uri.port
+            explicitScheme == null || explicitScheme == "libreshare" -> DEFAULT_PORT
             scheme == "https" -> 443
-            else -> DEFAULT_PORT
+            else -> 80
         }
         val url = buildUrl(uri, scheme, host, port)
         val token = uri.getQueryParameter("t")?.trim().orEmpty()
@@ -90,6 +105,11 @@ object QrPayloadParser {
         is QrPayload.Pairing -> payload.url
         is QrPayload.ServerUrl -> payload.url
         else -> null
+    }
+
+    private fun isInvalidIpv4(host: String): Boolean {
+        if (!Regex("^[\\d.]+$").matches(host)) return false
+        return host.split('.').any { it.toIntOrNull()?.let { part -> part > 255 } ?: true }
     }
 
     private fun buildUrl(uri: Uri, scheme: String, host: String, port: Int): String {

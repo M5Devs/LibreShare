@@ -60,6 +60,22 @@ class QrPayloadParserTest {
         assertEquals("nopass", payload.security)
     }
 
+
+    @Test
+    fun acceptsNativeLibreshareScheme() {
+        val payload = QrPayloadParser.parse("libreshare://192.168.1.10:8080/?t=token") as QrPayload.Pairing
+
+        assertEquals("token", payload.token)
+        assertEquals("http://192.168.1.10:8080/?t=token", payload.url)
+    }
+
+    @Test
+    fun rejectsArbitraryQrTextAndInvalidAddresses() {
+        assertNull(QrPayloadParser.parse("mailto:user@example.com"))
+        assertNull(QrPayloadParser.parse("http://999.1.1.1:8080"))
+        assertNull(QrPayloadParser.parse("http://bad host:8080"))
+    }
+
     @Test
     fun rejectsInvalidInput() {
         assertNull(QrPayloadParser.parse(""))
