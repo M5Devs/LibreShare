@@ -1,11 +1,13 @@
 package com.m5devs.libreshare
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -97,6 +98,7 @@ import com.m5devs.libreshare.ui.AppsScreen
 import com.m5devs.libreshare.ui.LibreShareTheme
 import com.m5devs.libreshare.ui.MediaScreen
 import com.m5devs.libreshare.ui.QrScannerDialog
+import com.m5devs.libreshare.ui.RadarPulse
 import com.m5devs.libreshare.ui.SecurityCard
 import com.m5devs.libreshare.ui.SharaCard
 import com.m5devs.libreshare.ui.StorageCard
@@ -111,12 +113,17 @@ import com.m5devs.libreshare.ui.RoomScreen
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private var permissionGuidance by mutableStateOf<PermissionGuidance?>(null)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (!SharePermissions.hasWifi(this)) {
-            Toast.makeText(this, R.string.permission_denied, Toast.LENGTH_LONG).show()
+            if (SharePermissions.permanentlyDenied(this, SharePermissions.wifi())) {
+                permissionGuidance = PermissionGuidance.WIFI
+            } else {
+                Toast.makeText(this, R.string.permission_denied, Toast.LENGTH_LONG).show()
+            }
             return@registerForActivityResult
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -141,6 +148,9 @@ class MainActivity : ComponentActivity() {
         if (SharePermissions.hasMedia(this, category)) {
             viewModel.loadMedia(category, force = true)
         } else {
+            if (SharePermissions.permanentlyDenied(this, SharePermissions.mediaFor(category))) {
+                permissionGuidance = PermissionGuidance.MEDIA
+            }
             viewModel.onMediaPermissionDenied()
         }
     }
@@ -156,6 +166,10 @@ class MainActivity : ComponentActivity() {
                     onAddFiles = { filePicker.launch(arrayOf("*/*")) },
                     onEnsureMediaPermission = ::ensureMediaPermission,
                     onOpenSystemPicker = { filePicker.launch(arrayOf("*/*")) },
+                    permissionGuidance = permissionGuidance,
+                    onDismissPermissionGuidance = { permissionGuidance = null },
+                    onOpenSettings = ::openAppSettings,
+                    onPermissionGuidance = { permissionGuidance = it },
                 )
             }
         }
@@ -181,6 +195,21 @@ class MainActivity : ComponentActivity() {
             mediaPermissionLauncher.launch(SharePermissions.mediaFor(category))
         }
     }
+
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        runCatching { startActivity(intent) }
+            .onFailure { Toast.makeText(this, R.string.permission_settings_failed, Toast.LENGTH_LONG).show() }
+    }
+}
+
+private enum class PermissionGuidance {
+    WIFI,
+    MEDIA,
+    CAMERA,
 }
 
 private data class StatusAppearance(
@@ -188,7 +217,41 @@ private data class StatusAppearance(
     val detail: String,
     val color: Color,
     val busy: Boolean = false,
+    val active: Boolean = false,
 )
+
+@Composable
+private fun PermissionGuidanceDialog(
+    kind: PermissionGuidance,
+    onDismiss: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val body = when (kind) {
+        PermissionGuidance.WIFI -> R.string.permission_settings_wifi_body
+        PermissionGuidance.MEDIA -> R.string.permission_settings_media_body
+        PermissionGuidance.CAMERA -> R.string.permission_settings_camera_body
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.permission_settings_title)) },
+        text = { Text(stringResource(body)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onOpenSettings()
+                    onDismiss()
+                },
+            ) {
+                Text(stringResource(R.string.permission_settings_open))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.permission_settings_not_now))
+            }
+        },
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -198,6 +261,10 @@ private fun LibreShareScreen(
     onAddFiles: () -> Unit,
     onEnsureMediaPermission: (MediaCategory) -> Unit,
     onOpenSystemPicker: () -> Unit,
+    permissionGuidance: PermissionGuidance?,
+    onDismissPermissionGuidance: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onPermissionGuidance: (PermissionGuidance) -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -277,8 +344,17 @@ private fun LibreShareScreen(
                 onStartSharing = onStartSharing,
                 onAddFiles = onAddFiles,
                 onMessage = showMessage,
+                onPermissionGuidance = onPermissionGuidance,
             )
         }
+    }
+
+    permissionGuidance?.let { kind ->
+        PermissionGuidanceDialog(
+            kind = kind,
+            onDismiss = onDismissPermissionGuidance,
+            onOpenSettings = onOpenSettings,
+        )
     }
 }
 
@@ -289,6 +365,7 @@ private fun ShareTab(
     onStartSharing: () -> Unit,
     onAddFiles: () -> Unit,
     onMessage: (String) -> Unit,
+    onPermissionGuidance: (PermissionGuidance) -> Unit,
 ) {
     val state by viewModel.wifiState.collectAsStateWithLifecycle()
     val networkMode by viewModel.networkMode.collectAsStateWithLifecycle()
@@ -363,7 +440,18 @@ private fun ShareTab(
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) scannerOpen = true else onMessage(context.getString(R.string.camera_permission_denied))
+        if (granted) {
+            scannerOpen = true
+        } else {
+            val activity = context as? Activity
+            if (activity != null &&
+                SharePermissions.permanentlyDenied(activity, arrayOf(Manifest.permission.CAMERA))
+            ) {
+                onPermissionGuidance(PermissionGuidance.CAMERA)
+            } else {
+                onMessage(context.getString(R.string.camera_permission_denied))
+            }
+        }
     }
     val scanQr: () -> Unit = {
         if (SharePermissions.hasCamera(context)) {
@@ -804,6 +892,7 @@ private fun StatusCard(
                 label = stringResource(R.string.status_active),
                 detail = stringResource(R.string.status_lan_active_detail),
                 color = Color(0xFF34D399),
+                active = true,
             )
             serverRunning -> StatusAppearance(
                 label = stringResource(R.string.status_error),
@@ -833,6 +922,7 @@ private fun StatusCard(
                 label = stringResource(R.string.status_active),
                 detail = stringResource(R.string.status_active_detail),
                 color = Color(0xFF34D399),
+                active = serverRunning,
             )
             is WifiDirectState.Error -> StatusAppearance(
                 label = stringResource(R.string.status_error),
@@ -857,11 +947,7 @@ private fun StatusCard(
             if (appearance.busy) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .background(appearance.color, CircleShape),
-                )
+                RadarPulse(active = appearance.active, color = appearance.color)
             }
             Column {
                 Text(

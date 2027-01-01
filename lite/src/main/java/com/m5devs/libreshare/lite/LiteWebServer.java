@@ -328,9 +328,18 @@ public final class LiteWebServer {
             sendJson(output, 400, "{\"error\":\"Invalid PIN request\"}", null);
             return;
         }
-        LiteAuth.PinResult result = auth.validatePin(LiteJson.string(body, "pin", ""));
+        LiteAuth.PinResult result = auth.validatePin(
+            LiteJson.string(body, "pin", ""), request.remoteAddress);
         if (result == LiteAuth.PinResult.DISABLED) {
             sendJson(output, 403, "{\"error\":\"PIN authentication is disabled\"}", null);
+        } else if (result == LiteAuth.PinResult.LOCKED) {
+            int retryAfter = auth.retryAfterSeconds(request.remoteAddress);
+            if (retryAfter <= 0) {
+                retryAfter = (int) (LiteAuth.LOCKOUT_MS / 1000L);
+            }
+            sendJson(output, 429,
+                "{\"error\":\"Too many failed PIN attempts\",\"retryAfter\":" + retryAfter + "}",
+                "Retry-After: " + retryAfter);
         } else if (result == LiteAuth.PinResult.INVALID) {
             sendJson(output, 401, "{\"error\":\"Invalid PIN\"}", null);
         } else {

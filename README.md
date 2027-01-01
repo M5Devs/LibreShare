@@ -35,7 +35,9 @@ On Android 13+ allow notifications so the ongoing transfer notification and its
 **Stop** action stay visible. On Android 7–9 grant storage permission if you want
 completed uploads copied to `Downloads/LibreShare`. Camera access is requested
 only when the QR scanner opens. Media access is requested lazily from the
-**Media** tab and never blocks sharing.
+**Media** tab and never blocks sharing. If Wi-Fi/Nearby, media or camera access
+is permanently denied, LibreShare explains why and offers an **Open Settings**
+button instead of looping through a permission prompt that can no longer appear.
 
 ## Build
 
@@ -111,7 +113,10 @@ Release builds are not signed in CI; add a signing config before publishing.
 7. `ShareForegroundService` keeps the group and server alive while the screen is
    off or the app is in the background, holding a partial wake lock and a
    high-performance Wi-Fi lock only while sharing. Its notification shows the
-   SSID/URL, pending approval count and a **Stop** action.
+   SSID/URL, pending approval count and a **Stop** action. Lite uses the smaller
+   pure-Java `LiteShareService` for the same screen-off protection and ongoing
+   notification, with an API 14-safe notification builder and a guarded data-sync
+   foreground-service type.
 
 The local web server starts and stops with the group in Wi-Fi Direct mode. LAN
 mode starts it directly. It can also be toggled independently from the server
@@ -177,13 +182,17 @@ SHA-256 digest and **Integrity PASS/FAIL**.
 The app also has three tabs:
 
 - **Share** — connection details, QR codes, storage usage, access control,
-  server controls and the shared file list.
+  server controls and the shared file list. The status header uses a lightweight
+  pulsing radar while sharing is active and a calm static ring when idle.
 - **Apps** — launchable installed apps with search and an optional system-app
   filter. Sharing copies the app's base APK into `SharedFileStore`; split APKs
   are marked and only the base APK is shared.
-- **Media** — images, videos and audio from `MediaStore`, with category chips
-  and multi-select sharing. Media permissions are requested only when this tab
-  is opened, with a retry button and a system-picker fallback if denied.
+- **Media** — images, videos and audio from `MediaStore`, with category chips,
+  multi-select sharing, and a compact grid/list toggle. Image and video
+  thumbnails use pure Android `ContentResolver`/`MediaStore` APIs with a small
+  bounded in-memory LRU cache; audio and failed decodes fall back to category
+  icons. Media permissions are requested only when this tab is opened, with a
+  retry button and a system-picker fallback if denied.
 
 ### Access control
 
@@ -201,11 +210,13 @@ The **Security** card in the Share tab controls who can use the web API:
 Session tokens are 32 random bytes encoded as URL-safe Base64. They are accepted
 as an `HttpOnly; SameSite=Lax` cookie or as `Authorization: Bearer <token>`.
 Active sessions show their client label and IP, with individual disconnect and
-**Disconnect all** actions. After five failed PIN attempts from one IP, that IP
-is locked out for 60 seconds and receives `429 Too Many Requests`. The optional
-pairing QR carries a separate short-lived token (5 minutes, bounded count) that
-is revoked by PIN regeneration, auth-mode changes, **Disconnect all**, or server
-stop.
+**Disconnect all** actions; sessions expire after 24 hours. After five failed PIN
+attempts from one IP, that IP is locked out for 60 seconds and receives
+`429 Too Many Requests` with a `Retry-After` header. LibreShare Lite implements
+the same per-IP lockout, 24-hour session expiry and **Disconnect all** action.
+The optional pairing QR carries a separate short-lived token (5 minutes, bounded
+count) that is revoked by PIN regeneration, auth-mode changes, **Disconnect all**,
+or server stop.
 
 ### HTTP API
 

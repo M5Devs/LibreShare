@@ -60,6 +60,13 @@
     <string name="hint_connect">Join the Wi-Fi Direct network or use the same Wi-Fi, then open the address in any browser.</string>
     <string name="copied">Copied to clipboard</string>
     <string name="permission_denied">Permission denied — Wi-Fi Direct cannot start.</string>
+    <string name="permission_settings_title">Permission needed</string>
+    <string name="permission_settings_wifi_body">Wi-Fi Direct needs Nearby devices or location access to create and discover the share group. Open Settings and allow the permission to continue.</string>
+    <string name="permission_settings_media_body">Media access lets LibreShare list the photos, videos, or audio you choose to share. Open Settings and allow the permission, or use the system file picker instead.</string>
+    <string name="permission_settings_camera_body">Camera access is used only to scan LibreShare QR codes. Open Settings and allow the permission to use the scanner.</string>
+    <string name="permission_settings_open">Open Settings</string>
+    <string name="permission_settings_not_now">Not now</string>
+    <string name="permission_settings_failed">Could not open app settings.</string>
     <string name="notification_permission_denied">Sharing will continue, but Android will not show the transfer notification.</string>
     <string name="storage_permission_denied">Sharing will continue, but completed uploads stay in private storage instead of Downloads.</string>
 
@@ -129,6 +136,8 @@
     <string name="media_retry">Try again</string>
     <string name="media_open_picker">Choose files</string>
     <string name="media_empty">No media found in this category.</string>
+    <string name="media_show_list">Show list</string>
+    <string name="media_show_grid">Show grid</string>
     <string name="media_loading">Loading media…</string>
     <string name="media_share_selected">Share selected (%1$d)</string>
     <string name="media_selected_none">Select one or more items to share.</string>

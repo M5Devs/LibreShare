@@ -13,7 +13,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
+import android.os.Handler;
 import android.provider.OpenableColumns;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -35,6 +35,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 41;
     private static final int REQUEST_PICK_FILE = 42;
     private static final int REQUEST_STORAGE_PERMISSION = 43;
+    private static final int REQUEST_NOTIFICATION_PERMISSION = 44;
 
     private TextView statusView;
     private TextView ssidView;
@@ -43,6 +44,9 @@ public final class MainActivity extends Activity {
     private TextView pinView;
     private TextView transferStatusView;
     private TextView messageHistoryView;
+    private View sessionRow;
+    private TextView sessionCountView;
+    private Button disconnectAllButton;
     private EditText messageInputView;
     private Button shareButton;
     private Button pickButton;
@@ -54,9 +58,16 @@ public final class MainActivity extends Activity {
     private LiteAuth auth;
     private LiteWebServer server;
     private LiteWifiDirectManager wifi;
-    private PowerManager.WakeLock wakeLock;
     private boolean starting;
     private boolean sharing;
+    private final Handler uiHandler = new Handler();
+    private final Runnable sessionTicker = new Runnable() {
+        @Override
+        public void run() {
+            refreshSessionStatus();
+            uiHandler.postDelayed(this, 2000L);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +81,9 @@ public final class MainActivity extends Activity {
         pinView = (TextView) findViewById(R.id.pin);
         transferStatusView = (TextView) findViewById(R.id.transfer_status);
         messageHistoryView = (TextView) findViewById(R.id.message_history);
+        sessionRow = findViewById(R.id.session_row);
+        sessionCountView = (TextView) findViewById(R.id.session_count);
+        disconnectAllButton = (Button) findViewById(R.id.disconnect_all);
         messageInputView = (EditText) findViewById(R.id.message_input);
         shareButton = (Button) findViewById(R.id.share_button);
         pickButton = (Button) findViewById(R.id.pick_file);
@@ -183,13 +197,13 @@ public final class MainActivity extends Activity {
                 if (!server.start()) {
                     sharing = false;
                     shareButton.setText(R.string.start_sharing);
-                    releaseWakeLock();
+                    LiteShareService.stop(MainActivity.this);
                     statusView.setText("Could not start web server on port 8080");
                     wifi.stopGroup();
                     return;
                 }
                 urlView.setText("http://" + hostIp + ":" + server.getPort());
-                acquireWakeLock();
+                LiteShareService.start(MainActivity.this);
                 refreshFiles();
             }
 
@@ -198,7 +212,7 @@ public final class MainActivity extends Activity {
                 starting = false;
                 sharing = false;
                 server.stop();
-                releaseWakeLock();
+                LiteShareService.stop(MainActivity.this);
                 statusView.setText("Error: " + message);
                 shareButton.setText(R.string.start_sharing);
                 ssidView.setText("-");
@@ -252,6 +266,16 @@ public final class MainActivity extends Activity {
             }
         });
 
+        disconnectAllButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                auth.revokeAllSessions();
+                refreshSessionStatus();
+                Toast.makeText(MainActivity.this, R.string.all_sessions_disconnected,
+                    Toast.LENGTH_SHORT).show();
+            }
+        });
+
         updatePinDisplay();
         refreshFiles();
         refreshTransferStatus();
@@ -262,17 +286,27 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshFiles();
+        refreshSessionStatus();
+        uiHandler.removeCallbacks(sessionTicker);
+        uiHandler.postDelayed(sessionTicker, 2000L);
+    }
+
+    @Override
+    protected void onPause() {
+        uiHandler.removeCallbacks(sessionTicker);
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        uiHandler.removeCallbacks(sessionTicker);
         if (wifi != null) {
             wifi.release();
         }
         if (server != null) {
             server.stop();
         }
-        releaseWakeLock();
+        LiteShareService.stop(MainActivity.this);
         super.onDestroy();
     }
 
@@ -289,8 +323,18 @@ public final class MainActivity extends Activity {
             return;
         }
         starting = true;
+        requestOptionalNotificationPermission();
         requestOptionalStoragePermission();
         wifi.startGroup();
+    }
+
+    private void requestOptionalNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},
+                REQUEST_NOTIFICATION_PERMISSION);
+        }
     }
 
     private void requestOptionalStoragePermission() {
@@ -318,7 +362,7 @@ public final class MainActivity extends Activity {
         if (server != null) {
             server.stop();
         }
-        releaseWakeLock();
+        LiteShareService.stop(MainActivity.this);
         statusView.setText(R.string.status_idle);
         shareButton.setText(R.string.start_sharing);
         ssidView.setText("-");
@@ -535,6 +579,22 @@ public final class MainActivity extends Activity {
         } else {
             pinView.setText(auth.getPin());
         }
+        refreshSessionStatus();
+    }
+
+    private void refreshSessionStatus() {
+        if (sessionRow == null || sessionCountView == null || disconnectAllButton == null
+            || auth == null) {
+            return;
+        }
+        if (auth.isOpen()) {
+            sessionRow.setVisibility(View.GONE);
+            return;
+        }
+        sessionRow.setVisibility(View.VISIBLE);
+        int count = auth.activeSessionCount();
+        sessionCountView.setText(getString(R.string.active_sessions, count));
+        disconnectAllButton.setEnabled(count > 0);
     }
 
     private void copyText(String text) {
@@ -548,22 +608,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void acquireWakeLock() {
-        if (wakeLock == null) {
-            PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (power != null) {
-                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LibreShareLite:share");
-                wakeLock.setReferenceCounted(false);
-            }
-        }
-        if (wakeLock != null && !wakeLock.isHeld()) {
-            wakeLock.acquire();
-        }
-    }
 
-    private void releaseWakeLock() {
-        if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
-        }
-    }
+
 }

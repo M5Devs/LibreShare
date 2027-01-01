@@ -8,6 +8,12 @@
     <string name="passphrase_label">Passphrase</string>
     <string name="url_label">Web address</string>
     <string name="pin_label">PIN</string>
+    <string name="active_sessions">%1$d active browser session(s)</string>
+    <string name="disconnect_all">Disconnect all</string>
+    <string name="all_sessions_disconnected">All browser sessions disconnected.</string>
+    <string name="notification_channel_name">Sharing</string>
+    <string name="notification_title">LibreShare Lite is sharing</string>
+    <string name="notification_text">Transfers stay active while the screen is off.</string>
     <string name="open_access">Open access (no PIN)</string>
     <string name="shared_files">Shared files</string>
     <string name="no_files">No files shared yet</string>

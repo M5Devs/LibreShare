@@ -25,6 +25,7 @@ public class LiteWebServerTest {
 
     private File root;
     private LiteFileStore store;
+    private LiteAuth auth;
     private LiteWebServer server;
     private int port;
 
@@ -47,12 +48,13 @@ public class LiteWebServerTest {
                 return new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
             }
         };
+        auth = new LiteAuth(true, "123456");
         server = new LiteWebServer(store, 0, assetProvider, new LiteWebServer.Storage() {
             @Override
             public LiteWebServer.StorageInfo snapshot() {
                 return new LiteWebServer.StorageInfo(1000L, 600L);
             }
-        }, new LiteAuth(true, "123456"));
+        }, auth);
         assertTrue(server.start());
         port = server.getPort();
     }
@@ -71,6 +73,29 @@ public class LiteWebServerTest {
         assertEquals(200, response.status);
         assertTrue(response.body.contains("\"status\":\"alive\""));
         assertTrue(response.body.contains("LibreShare Lite"));
+    }
+
+    @Test
+    public void pinLockoutReturns429WithRetryAfter() throws Exception {
+        auth.setOpen(false);
+        for (int i = 0; i < LiteAuth.MAX_FAILED_ATTEMPTS - 1; i++) {
+            Response rejected = post("/api/auth/pin",
+                "{\"pin\":\"000000\"}".getBytes(StandardCharsets.UTF_8),
+                headers("Content-Type", "application/json"));
+            assertEquals(rejected.body, 401, rejected.status);
+        }
+        Response locked = post("/api/auth/pin",
+            "{\"pin\":\"000000\"}".getBytes(StandardCharsets.UTF_8),
+            headers("Content-Type", "application/json"));
+        assertEquals(429, locked.status);
+        assertTrue(locked.body.contains("Too many failed PIN attempts"));
+        assertTrue(locked.body.contains("\"retryAfter\""));
+        assertEquals("60", locked.retryAfter);
+
+        Response correctButLocked = post("/api/auth/pin",
+            "{\"pin\":\"123456\"}".getBytes(StandardCharsets.UTF_8),
+            headers("Content-Type", "application/json"));
+        assertEquals(429, correctButLocked.status);
     }
 
     @Test
@@ -202,6 +227,7 @@ public class LiteWebServerTest {
         response.bodyBytes = responseBody;
         response.body = new String(responseBody, StandardCharsets.UTF_8);
         response.contentType = connection.getContentType() == null ? "" : connection.getContentType();
+        response.retryAfter = connection.getHeaderField("Retry-After");
         connection.disconnect();
         return response;
     }
@@ -247,5 +273,6 @@ public class LiteWebServerTest {
         String body;
         byte[] bodyBytes;
         String contentType;
+        String retryAfter;
     }
 }

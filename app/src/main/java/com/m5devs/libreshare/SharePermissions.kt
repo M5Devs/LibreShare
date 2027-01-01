@@ -1,9 +1,11 @@
 package com.m5devs.libreshare
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.m5devs.libreshare.media.MediaCategory
 
@@ -78,6 +80,17 @@ object SharePermissions {
         }
         return mediaFor(category).all { isGranted(context, it) }
     }
+
+    /**
+     * A denial is permanent when the permission is still missing and Android no
+     * longer offers a rationale. Call this only after a permission result, or it
+     * can report a not-yet-requested permission as permanent.
+     */
+    fun permanentlyDenied(activity: Activity, permissions: Array<String>): Boolean =
+        permissions.any { permission ->
+            !isGranted(activity, permission) &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+        }
 
     private fun isGranted(context: Context, permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
