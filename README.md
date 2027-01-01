@@ -109,7 +109,11 @@ Release builds are not signed in CI; add a signing config before publishing.
    the browser. **Nearby devices** uses Android NSD (mDNS) to list peers on the
    same Wi-Fi network.
 6. The embedded server serves the bundled web UI from
-   `app/src/main/assets/web/` and exposes the JSON API it uses.
+   `app/src/main/assets/web/` and exposes the JSON API it uses. The UI is
+   responsive and dependency-free: phones get a tabbed Transfers/Chat layout,
+   while tablets and desktops from 768 px use a two-pane split. Chat history,
+   pinned messages and display preferences are kept in the browser's local
+   storage; the host still receives text through the existing `/api/text` API.
 7. `ShareForegroundService` keeps the group and server alive while the screen is
    off or the app is in the background, holding a partial wake lock and a
    high-performance Wi-Fi lock only while sharing. Its notification shows the

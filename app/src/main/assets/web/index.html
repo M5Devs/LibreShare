@@ -386,30 +386,226 @@
     .text-input:focus { border-color: var(--indigo); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15); }
     .text-input::placeholder { color: var(--text-faint); }
 
-    #incoming-text-container {
-      display: none;
-      margin-top: 11px;
-      padding: 11px 13px;
-      border-radius: 11px;
-      background: rgba(34, 211, 238, 0.06);
-      border: 1px solid rgba(34, 211, 238, 0.22);
-    }
-
-    .incoming-label { font-size: 0.68rem; color: var(--text-faint); margin-bottom: 5px; }
-
-    #incoming-text-content {
-      font-size: 0.84rem; word-break: break-word; white-space: pre-wrap;
-      margin-bottom: 9px; color: var(--text);
-    }
-
     .error-msg { color: var(--red); font-size: 0.76rem; margin-top: 9px; display: none; }
 
     .app-content { display: none; flex-direction: column; gap: 14px; width: 100%; }
 
     .empty-state { text-align: center; color: var(--text-faint); font-size: 0.79rem; padding: 16px 0; }
 
+    /* Responsive workspace: transfers on the left, chat on the right. */
+    .app-content { display: none; width: 100%; }
+    .app-content.is-visible { display: block; }
+    .pane { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+    .pane-chat { display: none; }
+
+    .pane-heading {
+      display: flex; align-items: flex-end; justify-content: space-between;
+      gap: 12px; padding: 2px 2px 0;
+    }
+    .pane-heading h2 { font-size: 1.08rem; letter-spacing: -0.015em; }
+    .pane-heading .eyebrow, .chat-head .eyebrow {
+      display: block; margin-bottom: 2px;
+      font-size: 0.66rem; font-weight: 700; letter-spacing: 0.13em;
+      text-transform: uppercase; color: var(--indigo-bright);
+    }
+    .pane-hint { color: var(--text-faint); font-size: 0.72rem; text-align: right; }
+
+    .transfer-cards { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+    #download-section { display: none; flex-direction: column; gap: 10px; }
+    .subsection-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 0 2px;
+    }
+    .subsection-head h3 { font-size: 0.82rem; font-weight: 620; color: var(--text-dim); }
+    .subsection-head .hint { font-size: 0.7rem; color: var(--text-faint); }
+
+    .storage-meter {
+      margin-top: 14px; padding-top: 13px;
+      border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .storage-row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.73rem; color: var(--text-dim); }
+    .storage-row strong { color: var(--text); font-weight: 600; }
+    .storage-bar { height: 6px; }
+    .storage-bar .progress-bar-fill { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+    .storage-bar.is-low .progress-bar-fill { background: linear-gradient(90deg, var(--amber), var(--red)); }
+
+    .chat-card {
+      display: flex; flex-direction: column; gap: 10px;
+      min-height: 420px; padding: 13px;
+    }
+    .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .chat-head h2 { font-size: 0.98rem; font-weight: 650; }
+    .chat-head-actions { display: flex; align-items: center; gap: 6px; }
+    .chat-live {
+      font-size: 0.65rem; font-weight: 650; letter-spacing: 0.04em;
+      color: var(--green); background: rgba(52, 211, 153, 0.1);
+      border: 1px solid rgba(52, 211, 153, 0.22);
+      padding: 3px 7px; border-radius: 999px;
+    }
+    .icon-btn {
+      width: 38px; height: 38px; flex: 0 0 38px;
+      display: inline-grid; place-items: center;
+      color: var(--text-dim); background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border); border-radius: 10px;
+      font: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer;
+      transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+      touch-action: manipulation;
+    }
+    .icon-btn:hover, .icon-btn[aria-expanded="true"] { color: var(--text); background: rgba(148, 163, 184, 0.16); border-color: var(--border-strong); }
+
+    .chat-feed {
+      display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px;
+      min-height: 180px; max-height: 52vh;
+      overflow-y: auto; overscroll-behavior: contain;
+      padding: 2px 3px 3px; scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+    }
+    .chat-feed::-webkit-scrollbar { width: 6px; }
+    .chat-feed::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 999px; }
+
+    .chat-message {
+      position: relative; align-self: flex-start;
+      max-width: 92%; padding: 8px 10px 9px;
+      background: rgba(2, 6, 23, 0.48);
+      border: 1px solid var(--border);
+      border-radius: 12px 12px 12px 4px;
+    }
+    .chat-message.is-out {
+      align-self: flex-end;
+      background: rgba(99, 102, 241, 0.16);
+      border-color: rgba(129, 140, 248, 0.3);
+      border-radius: 12px 12px 4px 12px;
+    }
+    .chat-message.is-pinned {
+      border-color: rgba(251, 191, 36, 0.45);
+      box-shadow: inset 3px 0 0 rgba(251, 191, 36, 0.7);
+    }
+    .chat-message.is-pinned::after {
+      content: '📌'; position: absolute; right: 7px; bottom: 5px;
+      font-size: 0.62rem; opacity: 0.75;
+    }
+    .chat-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: var(--text-faint); font-size: 0.66rem; }
+    .chat-author { font-weight: 650; color: var(--text-dim); }
+    .chat-message.is-out .chat-author { color: var(--indigo-bright); }
+    .chat-time { font-variant-numeric: tabular-nums; }
+    .chat-feed.hide-timestamps .chat-time { display: none; }
+    .message-menu {
+      margin-left: auto; min-width: 24px; width: 24px; height: 24px;
+      display: inline-grid; place-items: center;
+      color: var(--text-faint); background: transparent; border: 0;
+      border-radius: 6px; cursor: pointer; font: inherit; font-size: 1rem; line-height: 1;
+    }
+    .message-menu:hover, .message-menu[aria-expanded="true"] { color: var(--text); background: rgba(148, 163, 184, 0.14); }
+    .chat-text { font-size: 0.84rem; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .chat-feed[data-font-size="small"] .chat-text { font-size: 0.76rem; }
+    .chat-feed[data-font-size="large"] .chat-text { font-size: 0.98rem; }
+    .chat-empty { display: grid; place-items: center; flex: 1; color: var(--text-faint); font-size: 0.78rem; text-align: center; padding: 16px; }
+    .chat-empty[hidden] { display: none; }
+
+    .chat-composer { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+    .chat-composer .text-row { align-items: stretch; }
+    .chat-composer textarea { max-height: 120px; min-height: 46px; }
+    .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .composer-hint { color: var(--text-faint); font-size: 0.68rem; }
+    .send-btn { min-height: 40px; }
+
+    .mobile-tabs {
+      display: none; position: fixed; z-index: 50;
+      left: 50%; bottom: max(10px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(420px, calc(100% - 24px));
+      padding: 6px; gap: 6px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: 0 12px 36px rgba(2, 6, 23, 0.55);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    }
+    .mobile-tab {
+      flex: 1; min-height: 46px; display: inline-flex; align-items: center; justify-content: center;
+      gap: 8px; color: var(--text-dim); background: transparent; border: 0;
+      border-radius: 11px; font: inherit; font-size: 0.8rem; font-weight: 650;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .mobile-tab.is-active { color: #fff; background: linear-gradient(135deg, rgba(99,102,241,.85), rgba(79,70,229,.85)); }
+    .unread-badge {
+      min-width: 19px; height: 19px; padding: 0 5px;
+      display: inline-grid; place-items: center;
+      background: var(--red); color: #fff; border-radius: 999px;
+      font-size: 0.66rem; font-weight: 750; line-height: 1;
+    }
+    .unread-badge[hidden] { display: none; }
+
+    .floating-menu {
+      position: fixed; z-index: 1000; min-width: 220px; max-width: min(300px, calc(100vw - 16px));
+      padding: 6px; background: #111a2c; border: 1px solid var(--border-strong);
+      border-radius: 13px; box-shadow: 0 18px 50px rgba(2, 6, 23, 0.65);
+    }
+    .floating-menu[hidden] { display: none; }
+    .menu-label {
+      padding: 7px 9px 4px; color: var(--text-faint);
+      font-size: 0.64rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
+    }
+    .menu-item {
+      width: 100%; display: flex; align-items: center; gap: 8px;
+      padding: 9px 9px; color: var(--text); background: transparent;
+      border: 0; border-radius: 8px; font: inherit; font-size: 0.8rem;
+      text-align: left; cursor: pointer;
+    }
+    .menu-item:hover, .menu-item:focus-visible { background: rgba(148, 163, 184, 0.12); outline: none; }
+    .menu-item.is-danger { color: var(--red); }
+    .menu-check { width: 15px; color: var(--cyan); font-weight: 750; }
+    .menu-separator { height: 1px; margin: 5px 4px; background: var(--border); }
+
+    .toast {
+      position: fixed; z-index: 1100; left: 50%; bottom: 90px;
+      transform: translateX(-50%) translateY(10px);
+      max-width: calc(100vw - 28px); padding: 10px 15px;
+      background: #111a2c; color: var(--text); border: 1px solid var(--border-strong);
+      border-radius: 999px; box-shadow: 0 12px 34px rgba(2, 6, 23, 0.55);
+      font-size: 0.78rem; font-weight: 600; opacity: 0; pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .toast.is-visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 767px) {
+      body { padding-bottom: 92px; }
+      .pane-transfers { display: flex; }
+      .pane-chat { display: none; }
+      body[data-view="chat"] .pane-transfers { display: none; }
+      body[data-view="chat"] .pane-chat { display: flex; }
+      .mobile-tabs { display: flex; }
+      .pane-heading { align-items: center; }
+      .pane-hint { display: none; }
+      .chat-card { min-height: calc(100dvh - 190px); }
+      .chat-feed { max-height: calc(100dvh - 390px); }
+    }
+
+    @media (min-width: 768px) {
+      body { padding: 24px 20px 40px; }
+      .shell { max-width: 1440px; gap: 18px; }
+      .app-content.is-visible {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(280px, 32%);
+        gap: 16px; align-items: start;
+      }
+      .pane-chat { display: flex; position: sticky; top: 18px; align-self: start; }
+      .chat-card { max-height: calc(100dvh - 150px); }
+      .chat-feed { max-height: calc(100dvh - 350px); }
+      .mobile-tabs { display: none; }
+    }
+
+    @media (min-width: 768px) and (max-width: 900px) {
+      .chat-card { padding: 11px; }
+      .chat-composer .text-row { gap: 6px; }
+      .chat-composer textarea { font-size: 0.76rem; }
+      .composer-actions .composer-hint:last-child { display: none; }
+      .composer-hint { font-size: 0.63rem; }
+    }
+
     @media (max-width: 460px) {
-      body { padding: 12px 11px 32px; }
+      body { padding: 12px 11px 92px; }
       .brand-text p { display: none; }
       .status-pill { padding: 6px 10px; font-size: 0.72rem; }
       .drop-zone { padding: 26px 14px; }
@@ -436,7 +632,7 @@
   </script>
   <!-- eruda:dev-only:end -->
 </head>
-<body>
+<body data-view="transfers">
   <div class="shell">
     <header>
       <div class="brand">
@@ -484,75 +680,124 @@
       </div>
 
       <div class="app-content" id="app-content">
-        <div class="drop-zone" id="drop-zone">
-          <div class="drop-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.2 9.2A4.4 4.4 0 0 0 6.5 19h11z" />
-              <path d="M12 12v6" />
-              <path d="M9.5 14.5L12 12l2.5 2.5" />
-            </svg>
+        <section class="pane pane-transfers" aria-label="Transfers and files">
+          <div class="pane-heading">
+            <div>
+              <span class="eyebrow">Workspace</span>
+              <h2>Transfers &amp; Files</h2>
+            </div>
+            <span class="pane-hint">Drop, send, verify — all offline</span>
           </div>
-          <p>Drop files anywhere or tap to browse</p>
-          <span>Photos, videos, documents and more</span>
-          <input type="file" id="file-input" multiple />
-        </div>
 
-        <section class="progress-section" id="progress-section">
-          <div class="session-summary-card" id="session-summary-card">
-            <div class="session-header">
-              <h2 id="session-status-text">Transferring (0 of 0 files)</h2>
-              <span class="session-elapsed-badge" id="session-elapsed-text">⏱️ 00:00</span>
+          <div class="drop-zone" id="drop-zone">
+            <div class="drop-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.2 9.2A4.4 4.4 0 0 0 6.5 19h11z" />
+                <path d="M12 12v6" />
+                <path d="M9.5 14.5L12 12l2.5 2.5" />
+              </svg>
             </div>
-            <div class="progress-bar-container">
-              <div class="progress-bar-fill gradient-bar" id="session-bar-fill" style="width: 0%;"></div>
-            </div>
-            <div class="session-metrics-grid">
-              <span id="session-size-text">0 B / 0 B</span>
-              <span class="badge-accent" id="session-speed-text">⚡ 0 B/s</span>
-              <span id="session-eta-text">⏳ ~0s</span>
-            </div>
+            <p>Drop files anywhere or tap to browse</p>
+            <span>Photos, videos, documents and more</span>
+            <input type="file" id="file-input" multiple />
           </div>
-          <div id="upload-cards-container" style="display: flex; flex-direction: column; gap: 10px; width: 100%;"></div>
-        </section>
 
-        <section class="card">
-          <div class="card-title">
-            <h2>Quick text &amp; links</h2>
-            <span class="hint">Sends straight to the phone</span>
-          </div>
-          <div class="text-row">
-            <textarea id="text-share-input" class="text-input" rows="2"
-                      placeholder="Type or paste text / link…"></textarea>
-            <button class="btn btn-small" id="send-text-btn">Send</button>
-          </div>
-          <div id="incoming-text-container">
-            <div class="incoming-label">Received from phone</div>
-            <div id="incoming-text-content"></div>
-            <button class="btn btn-small" id="copy-text-btn">Copy to clipboard 📋</button>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="file-list-header">
-            <h2>Available files</h2>
-            <div class="file-list-actions">
-              <a href="/api/download-all" class="btn btn-small" id="download-zip-btn">Download all (.zip)</a>
-              <button class="refresh-btn" id="refresh-btn">Refresh</button>
-            </div>
-          </div>
-          <ul class="file-list" id="file-list">
-            <li class="file-item">
-              <div class="file-info">
-                <span class="file-name">Loading shared files…</span>
-                <span class="file-meta">–</span>
+          <section class="progress-section" id="progress-section">
+            <div class="session-summary-card" id="session-summary-card">
+              <div class="session-header">
+                <h2 id="session-status-text">Transferring (0 of 0 files)</h2>
+                <span class="session-elapsed-badge" id="session-elapsed-text">⏱️ 00:00</span>
               </div>
-            </li>
-          </ul>
+              <div class="progress-bar-container">
+                <div class="progress-bar-fill gradient-bar" id="session-bar-fill" style="width: 0%;"></div>
+              </div>
+              <div class="session-metrics-grid">
+                <span id="session-size-text">0 B / 0 B</span>
+                <span class="badge-accent" id="session-speed-text">⚡ 0 B/s</span>
+                <span id="session-eta-text">⏳ ~0s</span>
+              </div>
+            </div>
+            <div id="upload-cards-container" class="transfer-cards"></div>
+          </section>
+
+          <section id="download-section" aria-label="Active downloads">
+            <div class="subsection-head">
+              <h3>Active downloads</h3>
+              <span class="hint">Chunked with CRC checks</span>
+            </div>
+            <div id="download-cards-container" class="transfer-cards"></div>
+          </section>
+
+          <section class="card">
+            <div class="file-list-header">
+              <h2>Available files</h2>
+              <div class="file-list-actions">
+                <a href="/api/download-all" class="btn btn-small" id="download-zip-btn">Download all (.zip)</a>
+                <button class="refresh-btn" id="refresh-btn" type="button">Refresh</button>
+              </div>
+            </div>
+            <ul class="file-list" id="file-list">
+              <li class="file-item">
+                <div class="file-info">
+                  <span class="file-name">Loading shared files…</span>
+                  <span class="file-meta">–</span>
+                </div>
+              </li>
+            </ul>
+            <div class="storage-meter" id="storage-meter">
+              <div class="storage-row">
+                <span>Host storage</span>
+                <span id="storage-text">Checking…</span>
+              </div>
+              <div class="progress-bar-container storage-bar" id="storage-bar">
+                <div class="progress-bar-fill" id="storage-bar-fill" style="width: 0%;"></div>
+              </div>
+            </div>
+          </section>
         </section>
+
+        <aside class="pane pane-chat" aria-label="Chat">
+          <section class="card chat-card" id="chat-card">
+            <div class="chat-head">
+              <div>
+                <span class="eyebrow">Side channel</span>
+                <h2>Chat</h2>
+              </div>
+              <div class="chat-head-actions">
+                <span class="chat-live">Live</span>
+                <button class="icon-btn" id="chat-menu-btn" type="button"
+                        aria-label="Chat settings" aria-haspopup="menu" aria-expanded="false">⋮</button>
+              </div>
+            </div>
+            <div class="chat-feed" id="chat-feed" data-font-size="normal" aria-live="polite"></div>
+            <div class="chat-empty" id="chat-empty">No messages yet.<br />Send text from either side to start.</div>
+            <div class="chat-composer">
+              <div class="text-row">
+                <textarea id="text-share-input" class="text-input" rows="2"
+                          placeholder="Type a message or paste a link…" aria-label="Chat message"></textarea>
+                <button class="btn btn-small send-btn" id="send-text-btn" type="button">Send</button>
+              </div>
+              <div class="composer-actions">
+                <span class="composer-hint" id="composer-hint">Enter to send · Shift+Enter for newline</span>
+                <span class="composer-hint">Stored in this browser</span>
+              </div>
+            </div>
+          </section>
+        </aside>
+
+        <nav class="mobile-tabs" aria-label="Workspace pages">
+          <button class="mobile-tab is-active" type="button" data-view-target="transfers"
+                  aria-pressed="true">Transfers</button>
+          <button class="mobile-tab" type="button" data-view-target="chat"
+                  aria-pressed="false">Chat <span class="unread-badge" id="chat-unread" hidden>0</span></button>
+        </nav>
       </div>
     </main>
   </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="floating-menu" id="floating-menu" role="menu" hidden></div>
 
   <script src="/crc32.js"></script>
   <script>
@@ -570,18 +815,39 @@
     const fileListEl = document.getElementById('file-list');
     const refreshBtn = document.getElementById('refresh-btn');
     const progressSection = document.getElementById('progress-section');
+    const downloadSection = document.getElementById('download-section');
+    const storageText = document.getElementById('storage-text');
+    const storageBar = document.getElementById('storage-bar');
+    const storageBarFill = document.getElementById('storage-bar-fill');
+    const chatFeed = document.getElementById('chat-feed');
+    const chatEmpty = document.getElementById('chat-empty');
+    const chatMenuBtn = document.getElementById('chat-menu-btn');
+    const chatUnread = document.getElementById('chat-unread');
+    const composerHint = document.getElementById('composer-hint');
+    const floatingMenu = document.getElementById('floating-menu');
+    const toastEl = document.getElementById('toast');
 
     let pollInterval = null;
+    let currentView = document.body.dataset.view || 'transfers';
+    const desktopQuery = window.matchMedia('(min-width: 768px)');
+
+    function isAppVisible() {
+      return appContent.classList.contains('is-visible');
+    }
 
     function showAppContent() {
       if (pollInterval) clearInterval(pollInterval);
       lockScreen.style.display = 'none';
-      appContent.style.display = 'flex';
+      appContent.classList.add('is-visible');
+      renderChat();
+      loadStorage();
+      fetchSharedText();
     }
 
     function showLockScreen() {
+      closeFloatingMenu();
       lockScreen.style.display = 'flex';
-      appContent.style.display = 'none';
+      appContent.classList.remove('is-visible');
     }
 
     // Formatting & Metrics Helpers
@@ -717,17 +983,45 @@
         infoDiv.appendChild(nameSpan);
         infoDiv.appendChild(metaSpan);
 
-        const downloadLink = document.createElement('a');
-        downloadLink.className = 'btn';
-        downloadLink.textContent = 'Download';
-        downloadLink.href = `/api/download/${file.id}`;
-        downloadLink.setAttribute('download', file.name);
+        const downloadBtn = document.createElement('button');
+        downloadBtn.className = 'btn';
+        downloadBtn.type = 'button';
+        downloadBtn.textContent = 'Download';
+        downloadBtn.title = 'Download with progress';
+        downloadBtn.addEventListener('click', () => startDownload(file));
 
         li.appendChild(infoDiv);
-        li.appendChild(downloadLink);
+        li.appendChild(downloadBtn);
 
         fileListEl.appendChild(li);
       });
+    }
+
+    async function loadStorage() {
+      if (!isAppVisible()) return;
+      try {
+        const response = await fetch('/api/storage');
+        if (response.status === 401) {
+          showLockScreen();
+          return;
+        }
+        if (!response.ok) return;
+        const data = await response.json();
+        const total = Number(data.totalBytes) || 0;
+        const available = Number(data.availableBytes) || 0;
+        const used = Number(data.usedBytes);
+        const usedBytes = Number.isFinite(used) ? used : Math.max(0, total - available);
+        if (storageText) {
+          storageText.textContent = total > 0
+            ? `${formatBytes(usedBytes)} used of ${formatBytes(total)} · ${formatBytes(available)} free`
+            : 'Storage information unavailable';
+        }
+        const usedPercent = total > 0 ? Math.min(100, (usedBytes / total) * 100) : 0;
+        if (storageBarFill) storageBarFill.style.width = usedPercent.toFixed(1) + '%';
+        if (storageBar) storageBar.classList.toggle('is-low', usedPercent >= 90);
+      } catch (e) {
+        if (storageText) storageText.textContent = 'Storage information unavailable';
+      }
     }
 
     async function submitPin() {
@@ -976,8 +1270,8 @@
         this.card.innerHTML = `
           <div class="card-top-row">
             <div class="card-top-left">
-              <span class="category-icon">${this.icon}</span>
-              <span class="truncated-filename" title="${this.filename}">${truncatedName}</span>
+              <span class="category-icon"></span>
+              <span class="truncated-filename"></span>
             </div>
             <span class="percent-badge" id="percent-${this.cardId}">0%</span>
           </div>
@@ -992,13 +1286,20 @@
               <span class="integrity-badge" id="integrity-${this.cardId}" title="Integrity status">🛡️ CRC on</span>
             </div>
             <div class="upload-card-controls">
-              <button class="btn-small btn-pause" id="btn-toggle-${this.cardId}">Pause ⏸️</button>
-              <button class="btn-small btn-cancel" id="btn-cancel-${this.cardId}">Cancel ❌</button>
+              <button class="btn-small btn-pause" id="btn-toggle-${this.cardId}" type="button">Pause ⏸️</button>
+              <button class="btn-small btn-cancel" id="btn-cancel-${this.cardId}" type="button">Cancel ❌</button>
             </div>
           </div>
         `;
         container.appendChild(this.card);
 
+        const iconEl = this.card.querySelector('.category-icon');
+        const nameEl = this.card.querySelector('.truncated-filename');
+        if (iconEl) iconEl.textContent = this.icon;
+        if (nameEl) {
+          nameEl.textContent = truncatedName;
+          nameEl.title = this.filename;
+        }
         this.toggleBtn = this.card.querySelector(`#btn-toggle-${this.cardId}`);
         this.cancelBtn = this.card.querySelector(`#btn-cancel-${this.cardId}`);
 
@@ -1335,6 +1636,340 @@
       }
     }
 
+    const downloadTasks = new Map();
+
+    function updateDownloadSection() {
+      if (downloadSection) {
+        downloadSection.style.display = downloadTasks.size > 0 ? 'flex' : 'none';
+      }
+    }
+
+    function startDownload(file) {
+      if (!file || !file.id) return;
+      const existing = downloadTasks.get(file.id);
+      if (existing && existing.status !== 'cancelled' && existing.status !== 'completed') {
+        existing.card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
+      requestWakeLock();
+      new DownloadTask(file).start();
+    }
+
+    class DownloadTask {
+      constructor(file) {
+        this.file = file;
+        this.total = Math.max(0, Number(file.size) || 0);
+        this.received = 0;
+        this.inFlight = 0;
+        this.chunks = [];
+        this.status = 'downloading';
+        this.speed = 0;
+        this.eta = 0;
+        this.lastTime = Date.now();
+        this.lastBytes = 0;
+        this.crcRetries = 0;
+        this.verifiedChunks = 0;
+        this.lastSha256 = null;
+        this.xhr = null;
+        this.card = null;
+        this.chunkSize = Math.min(
+          2 * 1024 * 1024,
+          positiveInteger(sharaConfig.chunkSizeBytes, 1024 * 1024),
+        );
+      }
+
+      createCard() {
+        const container = document.getElementById('download-cards-container');
+        if (!container) return;
+        this.card = document.createElement('div');
+        this.card.className = 'upload-card';
+        this.card.innerHTML = `
+          <div class="card-top-row">
+            <div class="card-top-left">
+              <span class="category-icon">⬇️</span>
+              <span class="truncated-filename"></span>
+            </div>
+            <span class="percent-badge download-percent">0%</span>
+          </div>
+          <div class="progress-bar-container">
+            <div class="progress-bar-fill gradient-bar download-bar" style="width: 0%;"></div>
+          </div>
+          <div class="card-bottom-row">
+            <div class="bottom-left-info">
+              <span class="download-size">0 B / ${formatBytes(this.total)}</span>
+              <span class="badge-accent download-speed">⚡ 0 B/s</span>
+              <span class="download-eta">⏳ ~0s remaining</span>
+              <span class="integrity-badge download-integrity" title="Integrity status">🛡️ CRC on</span>
+            </div>
+            <div class="upload-card-controls">
+              <button class="btn-small btn-pause download-toggle" type="button">Pause ⏸️</button>
+              <button class="btn-small btn-cancel download-cancel" type="button">Cancel ❌</button>
+            </div>
+          </div>
+        `;
+        const nameEl = this.card.querySelector('.truncated-filename');
+        if (nameEl) {
+          nameEl.textContent = middleTruncate(this.file.name || 'download', 30);
+          nameEl.title = this.file.name || '';
+        }
+        container.appendChild(this.card);
+        this.card.querySelector('.download-toggle').addEventListener('click', () => this.toggle());
+        this.card.querySelector('.download-cancel').addEventListener('click', () => this.cancel());
+        downloadTasks.set(this.file.id, this);
+        updateDownloadSection();
+        this.updateUI();
+      }
+
+      start() {
+        this.createCard();
+        this.updateUI();
+        this.loop();
+      }
+
+      bytesReceived() {
+        return Math.min(this.total, this.received + this.inFlight);
+      }
+
+      async loop() {
+        while (this.received < this.total && this.status === 'downloading') {
+          const start = this.received;
+          const end = Math.min(this.total - 1, start + this.chunkSize - 1);
+          const result = await this.fetchRange(start, end);
+          if (!result.ok) {
+            if (this.status === 'downloading') {
+              this.status = 'paused';
+              this.updateUI();
+            }
+            return;
+          }
+          if (this.status !== 'downloading') return;
+          this.chunks.push(result.buffer);
+          this.received = end + 1;
+          this.inFlight = 0;
+          this.updateSpeed();
+          this.updateUI();
+        }
+        if (this.received >= this.total && this.status === 'downloading') {
+          await this.finish();
+        }
+      }
+
+      async fetchRange(start, end) {
+        let attempts = 0;
+        while (attempts < 3 && this.status === 'downloading') {
+          attempts += 1;
+          const result = await this.requestRange(start, end);
+          if (result.aborted) return { ok: false };
+          if (result.status === 401) return { ok: false };
+          if (result.ok) {
+            if (result.expectedCrc && sharaConfig.verifyChecksums) {
+              const actual = crc32Hex(new Uint8Array(result.buffer));
+              if (actual.toLowerCase() !== result.expectedCrc.toLowerCase()) {
+                this.crcRetries += 1;
+                this.updateUI();
+                await new Promise((resolve) => setTimeout(resolve, 250 * attempts));
+                continue;
+              }
+              this.verifiedChunks += 1;
+            }
+            return result;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 350 * attempts));
+        }
+        return { ok: false };
+      }
+
+      requestRange(start, end) {
+        return new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          this.xhr = xhr;
+          this.inFlight = 0;
+          xhr.open('GET', `/api/download/${encodeURIComponent(this.file.id)}`, true);
+          xhr.responseType = 'arraybuffer';
+          xhr.setRequestHeader('Range', `bytes=${start}-${end}`);
+          xhr.onprogress = (event) => {
+            if (!event.lengthComputable) return;
+            this.inFlight = event.loaded;
+            this.updateSpeed();
+            this.updateUI();
+          };
+          xhr.onload = () => {
+            this.xhr = null;
+            this.inFlight = 0;
+            if (xhr.status === 401) {
+              showLockScreen();
+              resolve({ ok: false, status: 401 });
+              return;
+            }
+            if (xhr.status === 206 || (xhr.status === 200 && start === 0)) {
+              resolve({
+                ok: true,
+                status: xhr.status,
+                buffer: xhr.response,
+                expectedCrc: xhr.getResponseHeader('X-Chunk-CRC32'),
+              });
+              return;
+            }
+            resolve({ ok: false, status: xhr.status });
+          };
+          xhr.onerror = () => {
+            this.xhr = null;
+            this.inFlight = 0;
+            resolve({ ok: false, status: 0 });
+          };
+          xhr.onabort = () => {
+            this.xhr = null;
+            this.inFlight = 0;
+            resolve({ ok: false, aborted: true });
+          };
+          xhr.send();
+        });
+      }
+
+      updateSpeed() {
+        const now = Date.now();
+        const elapsed = (now - this.lastTime) / 1000;
+        const current = this.bytesReceived();
+        if (elapsed >= 0.2) {
+          const delta = current - this.lastBytes;
+          if (delta > 0) {
+            const instant = delta / elapsed;
+            this.speed = this.speed <= 0 ? instant : (0.3 * instant) + (0.7 * this.speed);
+          }
+          this.lastTime = now;
+          this.lastBytes = current;
+          const remaining = Math.max(0, this.total - current);
+          this.eta = this.speed > 0 ? remaining / this.speed : 0;
+        }
+      }
+
+      updateUI() {
+        if (!this.card) return;
+        const current = this.bytesReceived();
+        const percent = this.total > 0
+          ? Math.min(100, Math.round((current / this.total) * 100))
+          : (this.status === 'completed' ? 100 : 0);
+        const bar = this.card.querySelector('.download-bar');
+        const percentEl = this.card.querySelector('.download-percent');
+        const sizeEl = this.card.querySelector('.download-size');
+        const speedEl = this.card.querySelector('.download-speed');
+        const etaEl = this.card.querySelector('.download-eta');
+        const integrityEl = this.card.querySelector('.download-integrity');
+        const toggleEl = this.card.querySelector('.download-toggle');
+        const cancelEl = this.card.querySelector('.download-cancel');
+        if (bar) bar.style.width = percent + '%';
+        if (percentEl) percentEl.textContent = percent + '%';
+        if (sizeEl) sizeEl.textContent = `${formatBytes(current)} / ${formatBytes(this.total)}`;
+        if (speedEl) speedEl.textContent = `⚡ ${formatSpeed(this.status === 'downloading' ? this.speed : 0)}`;
+        if (etaEl) etaEl.textContent = this.status === 'completed' ? '✅ Complete' : `⏳ ${formatEta(this.eta)}`;
+        if (cancelEl) cancelEl.style.display = this.status === 'completed' ? 'none' : 'inline-block';
+        if (toggleEl) {
+          if (this.status === 'completed') {
+            toggleEl.style.display = 'none';
+          } else if (this.status === 'paused' || this.status === 'failed') {
+            toggleEl.style.display = 'inline-block';
+            toggleEl.textContent = 'Resume ▶️';
+            toggleEl.className = 'btn-small btn-resume download-toggle';
+          } else {
+            toggleEl.style.display = 'inline-block';
+            toggleEl.textContent = 'Pause ⏸️';
+            toggleEl.className = 'btn-small btn-pause download-toggle';
+          }
+        }
+        if (integrityEl) {
+          if (this.lastSha256) {
+            integrityEl.textContent = `✅ SHA-256 ${this.lastSha256}`;
+            integrityEl.title = this.lastSha256;
+            integrityEl.className = 'integrity-badge is-verified download-integrity';
+          } else if (sharaConfig.verifyChecksums) {
+            integrityEl.textContent = this.crcRetries > 0
+              ? `🛡️ CRC retries: ${this.crcRetries}`
+              : (this.status === 'completed' ? '✅ CRC verified' : '🛡️ CRC on');
+            integrityEl.title = 'Each downloaded range is checked with CRC32.';
+            integrityEl.className = this.crcRetries > 0
+              ? 'integrity-badge is-retry download-integrity'
+              : 'integrity-badge is-verified download-integrity';
+          } else {
+            integrityEl.textContent = '⚪ CRC off';
+            integrityEl.title = 'Integrity verification is disabled on the host.';
+            integrityEl.className = 'integrity-badge download-integrity';
+          }
+        }
+      }
+
+      toggle() {
+        if (this.status === 'paused' || this.status === 'failed') {
+          this.resume();
+        } else if (this.status === 'downloading') {
+          this.pause();
+        }
+      }
+
+      pause() {
+        this.status = 'paused';
+        this.speed = 0;
+        if (this.xhr) {
+          try { this.xhr.abort(); } catch (_) {}
+        }
+        this.updateUI();
+      }
+
+      resume() {
+        this.status = 'downloading';
+        this.lastTime = Date.now();
+        this.lastBytes = this.bytesReceived();
+        this.updateUI();
+        this.loop();
+      }
+
+      cancel() {
+        this.status = 'cancelled';
+        if (this.xhr) {
+          try { this.xhr.abort(); } catch (_) {}
+        }
+        if (this.card && this.card.parentNode) this.card.parentNode.removeChild(this.card);
+        downloadTasks.delete(this.file.id);
+        updateDownloadSection();
+      }
+
+      async finish() {
+        if (this.status !== 'downloading') return;
+        this.status = 'completed';
+        this.speed = 0;
+        this.eta = 0;
+        this.updateUI();
+        const blob = new Blob(this.chunks, {
+          type: this.file.type || 'application/octet-stream',
+        });
+        const canHash = window.crypto && window.crypto.subtle && window.crypto.subtle.digest;
+        if (canHash) {
+          try {
+            const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+            this.lastSha256 = Array.from(new Uint8Array(digest))
+              .map((value) => value.toString(16).padStart(2, '0'))
+              .join('');
+            this.updateUI();
+          } catch (_) {
+            // Web Crypto is unavailable on insecure HTTP; CRC still covers chunks.
+          }
+        }
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = this.file.name || 'download';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        showToast('Download complete');
+        setTimeout(() => {
+          if (this.card && this.card.parentNode) this.card.parentNode.removeChild(this.card);
+          downloadTasks.delete(this.file.id);
+          updateDownloadSection();
+        }, 4000);
+      }
+    }
+
     function uploadFiles(files) {
       if (!files || files.length === 0) return;
       startSessionTimerIfNeeded();
@@ -1424,74 +2059,539 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && (uploadTasks.size > 0 || isDownloading)) {
+      if (document.visibilityState === 'visible' && (uploadTasks.size > 0 || downloadTasks.size > 0)) {
         requestWakeLock();
       }
     });
 
-    let isDownloading = false;
     document.addEventListener('click', (e) => {
       if (e.target && e.target.tagName === 'A' && e.target.getAttribute('download') !== null) {
         requestWakeLock();
       }
     });
 
-    // Bidirectional Text Sharing JS
-    const textShareInput = document.getElementById('text-share-input');
-    const sendTextBtn = document.getElementById('send-text-btn');
-    const incomingTextContainer = document.getElementById('incoming-text-container');
-    const incomingTextContent = document.getElementById('incoming-text-content');
-    const copyTextBtn = document.getElementById('copy-text-btn');
+    // Chat / text channel: local history + the existing single-shared-text API.
+    const CHAT_SETTINGS_KEY = 'libreshare.chat.settings.v1';
+    const CHAT_HISTORY_KEY = 'libreshare.chat.history.v1';
+    const CHAT_LAST_KEY = 'libreshare.chat.last-shared.v1';
+    const CHAT_MAX_MESSAGES = 250;
 
-    async function fetchSharedText() {
+    function storageRead(key, fallback) {
       try {
-        const res = await fetch('/api/text');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.text && data.text.trim() !== '') {
-            incomingTextContent.textContent = data.text;
-            incomingTextContainer.style.display = 'block';
-          }
-        }
-      } catch (e) {
-        console.error('Error fetching text:', e);
+        const value = localStorage.getItem(key);
+        return value == null ? fallback : value;
+      } catch (_) {
+        return fallback;
       }
     }
 
-    sendTextBtn.addEventListener('click', async () => {
+    function storageWrite(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch (_) {
+        // Private mode or a full quota: keep the current in-memory view working.
+      }
+    }
+
+    function storageReadJson(key, fallback) {
+      const raw = storageRead(key, null);
+      if (!raw) return fallback;
+      try {
+        return JSON.parse(raw);
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    function normalizeChatSettings(value) {
+      const source = value && typeof value === 'object' ? value : {};
+      const size = ['small', 'normal', 'large'].includes(source.fontSize)
+        ? source.fontSize
+        : 'normal';
+      return {
+        fontSize: size,
+        showTimestamps: source.showTimestamps !== false,
+        autoCopy: source.autoCopy === true,
+        enterToSend: source.enterToSend !== false,
+      };
+    }
+
+    let chatSettings = normalizeChatSettings(storageReadJson(CHAT_SETTINGS_KEY, null));
+    let chatMessages = [];
+    let lastSharedText = String(storageRead(CHAT_LAST_KEY, '') || '');
+    let unreadChatCount = 0;
+    let activeMenuAnchor = null;
+    let toastTimer = null;
+
+    function loadChatHistory() {
+      const raw = storageReadJson(CHAT_HISTORY_KEY, []);
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((item) => item && typeof item.text === 'string' && item.text.trim() !== '')
+        .slice(-CHAT_MAX_MESSAGES)
+        .map((item, index) => ({
+          id: typeof item.id === 'string' ? item.id : `m_${Date.now()}_${index}`,
+          text: item.text,
+          direction: item.direction === 'out' ? 'out' : 'in',
+          timestamp: Number.isFinite(Number(item.timestamp)) ? Number(item.timestamp) : Date.now(),
+          pinned: item.pinned === true,
+          hidden: item.hidden === true,
+        }));
+    }
+
+    chatMessages = loadChatHistory();
+    if (!lastSharedText) {
+      const lastIncoming = [...chatMessages].reverse().find((item) => item.direction === 'in');
+      if (lastIncoming) lastSharedText = lastIncoming.text;
+    }
+
+    function persistChatSettings() {
+      storageWrite(CHAT_SETTINGS_KEY, JSON.stringify(chatSettings));
+    }
+
+    function persistChatHistory() {
+      chatMessages = chatMessages.slice(-CHAT_MAX_MESSAGES);
+      storageWrite(CHAT_HISTORY_KEY, JSON.stringify(chatMessages));
+    }
+
+    function showToast(message) {
+      if (!toastEl) return;
+      toastEl.textContent = message;
+      toastEl.classList.add('is-visible');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2600);
+    }
+
+    async function copyToClipboard(text) {
+      if (!text) return false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) {
+        // Fall through to the selection-based fallback.
+      }
+      try {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.setAttribute('readonly', 'readonly');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        const copied = document.execCommand('copy');
+        helper.remove();
+        return copied;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function messageText(id) {
+      const message = chatMessages.find((item) => item.id === id);
+      return message ? message.text : '';
+    }
+
+    function focusComposer() {
+      if (!textShareInput) return;
+      textShareInput.focus();
+      const length = textShareInput.value.length;
+      textShareInput.setSelectionRange(length, length);
+    }
+
+    function useMessageInComposer(id) {
+      const text = messageText(id);
+      if (!text) return;
+      if (textShareInput.value.trim()) {
+        textShareInput.value = `${textShareInput.value}\n${text}`;
+      } else {
+        textShareInput.value = text;
+      }
+      if (!desktopQuery.matches) setView('chat');
+      focusComposer();
+      showToast('Message placed in composer');
+    }
+
+    async function copyMessage(id) {
+      const copied = await copyToClipboard(messageText(id));
+      showToast(copied ? 'Copied to clipboard' : 'Clipboard is blocked by this browser');
+    }
+
+    function togglePin(id) {
+      const message = chatMessages.find((item) => item.id === id);
+      if (!message) return;
+      message.pinned = !message.pinned;
+      persistChatHistory();
+      renderChat();
+      showToast(message.pinned ? 'Pinned locally' : 'Unpinned');
+    }
+
+    function deleteMessage(id) {
+      const message = chatMessages.find((item) => item.id === id);
+      if (!message) return;
+      message.hidden = true;
+      persistChatHistory();
+      renderChat();
+      showToast('Deleted from this browser');
+    }
+
+    function appendChatMessage({ text, direction }) {
+      const trimmed = String(text || '').trim();
+      if (!trimmed) return;
+      chatMessages.push({
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        text: trimmed,
+        direction: direction === 'out' ? 'out' : 'in',
+        timestamp: Date.now(),
+        pinned: false,
+        hidden: false,
+      });
+      persistChatHistory();
+      renderChat(true);
+      if (direction !== 'out' && !desktopQuery.matches && currentView !== 'chat') {
+        unreadChatCount += 1;
+        updateUnreadBadge();
+      }
+    }
+
+    function updateUnreadBadge() {
+      if (!chatUnread) return;
+      chatUnread.textContent = String(unreadChatCount);
+      chatUnread.hidden = unreadChatCount === 0;
+    }
+
+    function safeMessageDate(timestamp) {
+      const date = new Date(timestamp);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    function formatMessageTime(timestamp) {
+      const date = safeMessageDate(timestamp);
+      if (!date) return '';
+      try {
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function updateMessageButton(button, id) {
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const message = chatMessages.find((item) => item.id === id);
+        if (message) showFloatingMenu(button, messageMenuItems(message));
+      });
+    }
+
+    function renderChat(forceScroll = false) {
+      if (!chatFeed) return;
+      closeFloatingMenu();
+      const wasNearBottom = chatFeed.scrollHeight - chatFeed.scrollTop - chatFeed.clientHeight < 80;
+      chatFeed.replaceChildren();
+      const visible = chatMessages.filter((message) => !message.hidden);
+      if (chatEmpty) chatEmpty.hidden = visible.length > 0;
+      visible.forEach((message) => {
+        const article = document.createElement('article');
+        article.className = `chat-message ${message.direction === 'out' ? 'is-out' : 'is-in'}`;
+        if (message.pinned) article.classList.add('is-pinned');
+        article.dataset.messageId = message.id;
+
+        const meta = document.createElement('div');
+        meta.className = 'chat-meta';
+        const author = document.createElement('span');
+        author.className = 'chat-author';
+        author.textContent = message.direction === 'out' ? 'You' : 'Host';
+        const time = document.createElement('time');
+        time.className = 'chat-time';
+        const messageDate = safeMessageDate(message.timestamp);
+        if (messageDate) time.dateTime = messageDate.toISOString();
+        time.textContent = formatMessageTime(message.timestamp);
+        const menu = document.createElement('button');
+        menu.className = 'message-menu';
+        menu.type = 'button';
+        menu.textContent = '⋮';
+        menu.setAttribute('aria-label', 'Message actions');
+        menu.setAttribute('aria-haspopup', 'menu');
+        updateMessageButton(menu, message.id);
+        meta.append(author, time, menu);
+
+        const body = document.createElement('p');
+        body.className = 'chat-text';
+        body.textContent = message.text;
+
+        article.append(meta, body);
+        chatFeed.appendChild(article);
+      });
+      if (forceScroll || wasNearBottom) {
+        chatFeed.scrollTop = chatFeed.scrollHeight;
+      }
+    }
+
+    function messageMenuItems(message) {
+      return [
+        { label: 'Copy message', action: () => copyMessage(message.id) },
+        {
+          label: message.pinned ? 'Unpin message' : 'Pin message',
+          action: () => togglePin(message.id),
+        },
+        { label: 'Use in composer', action: () => useMessageInComposer(message.id) },
+        { separator: true },
+        { label: 'Delete locally', danger: true, action: () => deleteMessage(message.id) },
+      ];
+    }
+
+    function applyChatSettings() {
+      if (chatFeed) chatFeed.dataset.fontSize = chatSettings.fontSize;
+      if (chatFeed) chatFeed.classList.toggle('hide-timestamps', !chatSettings.showTimestamps);
+      if (composerHint) {
+        composerHint.textContent = chatSettings.enterToSend
+          ? 'Enter to send · Shift+Enter for newline'
+          : 'Enter for newline · Tap Send to send';
+      }
+    }
+
+    function setFontSize(size) {
+      if (!['small', 'normal', 'large'].includes(size)) return;
+      chatSettings.fontSize = size;
+      persistChatSettings();
+      applyChatSettings();
+      showToast(`Font size: ${size}`);
+    }
+
+    function toggleChatSetting(key, label) {
+      chatSettings[key] = !chatSettings[key];
+      persistChatSettings();
+      applyChatSettings();
+      showToast(`${label}: ${chatSettings[key] ? 'on' : 'off'}`);
+    }
+
+    function clearChatView() {
+      if (!window.confirm('Clear the local chat view in this browser?')) return;
+      chatMessages = [];
+      persistChatHistory();
+      renderChat();
+      showToast('Local chat view cleared');
+    }
+
+    function chatSettingsMenuItems() {
+      return [
+        { label: 'Font size', header: true },
+        {
+          label: 'Small',
+          checked: chatSettings.fontSize === 'small',
+          action: () => setFontSize('small'),
+        },
+        {
+          label: 'Normal',
+          checked: chatSettings.fontSize === 'normal',
+          action: () => setFontSize('normal'),
+        },
+        {
+          label: 'Large',
+          checked: chatSettings.fontSize === 'large',
+          action: () => setFontSize('large'),
+        },
+        { separator: true },
+        {
+          label: 'Show timestamps',
+          checked: chatSettings.showTimestamps,
+          action: () => toggleChatSetting('showTimestamps', 'Timestamps'),
+        },
+        {
+          label: 'Auto-copy incoming messages',
+          checked: chatSettings.autoCopy,
+          action: () => toggleChatSetting('autoCopy', 'Auto-copy'),
+        },
+        {
+          label: 'Enter to send',
+          checked: chatSettings.enterToSend,
+          action: () => toggleChatSetting('enterToSend', 'Enter to send'),
+        },
+        { separator: true },
+        { label: 'Clear local chat view', danger: true, action: clearChatView },
+      ];
+    }
+
+    function closeFloatingMenu() {
+      if (floatingMenu) floatingMenu.hidden = true;
+      if (activeMenuAnchor) activeMenuAnchor.setAttribute('aria-expanded', 'false');
+      activeMenuAnchor = null;
+    }
+
+    function showFloatingMenu(anchor, items) {
+      if (!floatingMenu || !anchor) return;
+      closeFloatingMenu();
+      floatingMenu.replaceChildren();
+      items.forEach((item) => {
+        if (item.separator) {
+          const separator = document.createElement('div');
+          separator.className = 'menu-separator';
+          floatingMenu.appendChild(separator);
+          return;
+        }
+        if (item.header) {
+          const label = document.createElement('div');
+          label.className = 'menu-label';
+          label.textContent = item.label;
+          floatingMenu.appendChild(label);
+          return;
+        }
+        const button = document.createElement('button');
+        button.className = `menu-item${item.danger ? ' is-danger' : ''}`;
+        button.type = 'button';
+        const check = document.createElement('span');
+        check.className = 'menu-check';
+        check.textContent = item.checked ? '✓' : '';
+        const text = document.createElement('span');
+        text.textContent = item.label;
+        button.append(check, text);
+        button.addEventListener('click', () => {
+          closeFloatingMenu();
+          if (item.action) item.action();
+        });
+        floatingMenu.appendChild(button);
+      });
+      activeMenuAnchor = anchor;
+      anchor.setAttribute('aria-expanded', 'true');
+      floatingMenu.hidden = false;
+      const anchorRect = anchor.getBoundingClientRect();
+      const menuRect = floatingMenu.getBoundingClientRect();
+      let left = Math.max(8, Math.min(anchorRect.right - menuRect.width, window.innerWidth - menuRect.width - 8));
+      let top = anchorRect.bottom + 6;
+      if (top + menuRect.height > window.innerHeight - 8) {
+        top = Math.max(8, anchorRect.top - menuRect.height - 6);
+      }
+      floatingMenu.style.left = `${left}px`;
+      floatingMenu.style.top = `${top}px`;
+      const first = floatingMenu.querySelector('button');
+      if (first) first.focus();
+    }
+
+    function setView(view) {
+      if (view !== 'transfers' && view !== 'chat') return;
+      currentView = view;
+      document.body.dataset.view = view;
+      document.querySelectorAll('[data-view-target]').forEach((button) => {
+        const active = button.dataset.viewTarget === view;
+        button.classList.toggle('is-active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      closeFloatingMenu();
+      if (view === 'chat') {
+        unreadChatCount = 0;
+        updateUnreadBadge();
+        renderChat(true);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function sendChatMessage() {
       const text = textShareInput.value.trim();
       if (!text) return;
+      sendTextBtn.disabled = true;
       try {
-        const res = await fetch('/api/text', {
+        const response = await fetch('/api/text', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text })
+          body: JSON.stringify({ text: text }),
         });
-        if (res.ok) {
-          textShareInput.value = '';
-          fetchSharedText();
+        if (response.status === 401) {
+          showLockScreen();
+          return;
+        }
+        if (!response.ok) throw new Error('Text request failed');
+        const data = await response.json().catch(() => ({}));
+        const sent = typeof data.text === 'string' && data.text ? data.text : text;
+        lastSharedText = sent;
+        storageWrite(CHAT_LAST_KEY, sent);
+        appendChatMessage({ text: sent, direction: 'out' });
+        textShareInput.value = '';
+        if (!desktopQuery.matches) setView('chat');
+        showToast('Message sent');
+      } catch (_) {
+        showToast('Could not send message');
+      } finally {
+        sendTextBtn.disabled = false;
+        focusComposer();
+      }
+    }
+
+    async function fetchSharedText() {
+      if (!isAppVisible()) return;
+      try {
+        const res = await fetch('/api/text');
+        if (res.status === 401) {
+          showLockScreen();
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json();
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        if (!text) {
+          if (lastSharedText) {
+            lastSharedText = '';
+            storageWrite(CHAT_LAST_KEY, '');
+          }
+          return;
+        }
+        if (text === lastSharedText) return;
+        lastSharedText = text;
+        storageWrite(CHAT_LAST_KEY, text);
+        appendChatMessage({ text: text, direction: 'in' });
+        if (chatSettings.autoCopy) {
+          copyToClipboard(text).then((copied) => {
+            if (!copied) showToast('Clipboard is blocked by this browser');
+          });
         }
       } catch (e) {
-        console.error('Error sending text:', e);
+        console.error('Error fetching shared text:', e);
       }
-    });
+    }
 
-    copyTextBtn.addEventListener('click', () => {
-      const text = incomingTextContent.textContent;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => {
-          copyTextBtn.textContent = 'Copied! ✅';
-          setTimeout(() => { copyTextBtn.textContent = 'Copy to Clipboard 📋'; }, 2000);
-        });
+    const textShareInput = document.getElementById('text-share-input');
+    const sendTextBtn = document.getElementById('send-text-btn');
+
+    textShareInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && chatSettings.enterToSend) {
+        event.preventDefault();
+        sendChatMessage();
       }
     });
+    sendTextBtn.addEventListener('click', sendChatMessage);
+    chatMenuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      showFloatingMenu(chatMenuBtn, chatSettingsMenuItems());
+    });
+    document.querySelectorAll('[data-view-target]').forEach((button) => {
+      button.addEventListener('click', () => setView(button.dataset.viewTarget));
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!activeMenuAnchor) return;
+      if (floatingMenu.contains(event.target) || activeMenuAnchor.contains(event.target)) return;
+      closeFloatingMenu();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeFloatingMenu();
+    });
+    window.addEventListener('resize', closeFloatingMenu);
+    window.addEventListener('scroll', closeFloatingMenu, { passive: true });
+    const onDesktopChange = () => updateUnreadBadge();
+    if (desktopQuery.addEventListener) desktopQuery.addEventListener('change', onDesktopChange);
+    else if (desktopQuery.addListener) desktopQuery.addListener(onDesktopChange);
+
+    applyChatSettings();
+    renderChat();
+    updateUnreadBadge();
 
     // 1.5s keeps incoming text feeling immediate without hammering the host.
     setInterval(() => {
-      if (appContent.style.display === 'flex') {
-        fetchSharedText();
-      }
+      if (isAppVisible()) fetchSharedText();
     }, 1500);
+    setInterval(() => {
+      if (isAppVisible()) loadStorage();
+    }, 30000);
 
     checkAuthAndFetchFiles();
 
