@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APKs
 
 on:
   workflow_dispatch:
@@ -46,15 +46,25 @@ jobs:
           cmake --build shara-core/build
           ctest --test-dir shara-core/build --output-on-failure
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run Android unit tests
+        run: ./gradlew :app:testDebugUnitTest :lite:testDebugUnitTest --stacktrace
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Lint both apps
+        run: ./gradlew :app:lintDebug :lite:lintDebug --stacktrace
 
-      - name: Upload APK artifact
+      - name: Build debug APKs
+        run: ./gradlew :app:assembleDebug :lite:assembleDebug --stacktrace
+
+      - name: Upload main APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: LibreShare-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Lite APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreShare-Lite-debug-APK
+          path: lite/build/outputs/apk/debug/lite-debug.apk
           if-no-files-found: error

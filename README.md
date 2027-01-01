@@ -5,16 +5,28 @@ connection. The phone creates a **Wi-Fi Direct** group and serves a small web
 app from an embedded HTTP server, so Android, iOS, Windows and Linux devices can
 join the network and transfer files in a browser.
 
-The project is now a **native Android app written in Kotlin** (Jetpack Compose +
-Material 3). The previous Flutter/Dart implementation was removed in favour of
-the platform APIs, which keeps the APK small and gives direct access to
-`WifiP2pManager`.
+The project ships two native Android front ends that share the same browser UI,
+API and transfer protocol:
+
+| App | Language / UI | Minimum Android | Notes |
+| --- | --- | --- | --- |
+| **LibreShare** (`:app`) | Kotlin, Jetpack Compose + Material 3 | Android 7.0 (API 24) | Uses the portable `shara-core` C++ engine through JNI. |
+| **LibreShare Lite** (`:lite`) | Pure Java, classic XML Views | Android 4.0 (API 14) | No Kotlin, Compose, AndroidX or NDK; tiny APK for old devices. |
+
+Both apps create a Wi-Fi Direct group with `WifiP2pManager.createGroup()` and
+serve the shared `app/src/main/assets/web/` UI from an embedded HTTP server.
+The previous Flutter/Dart implementation was removed in favour of the platform
+APIs.
 
 ## Requirements
 
-- Android 7.0 (API 24) or newer
+- Android 7.0 (API 24) or newer for **LibreShare**
+- Android 4.0 (API 14) or newer for **LibreShare Lite**
 - Wi-Fi Direct support on the host phone
-- JDK 17, Android SDK 35, NDK `27.0.12077973` and CMake `3.22.1` to build
+- JDK 17, Android SDK 35, NDK `27.0.12077973` and CMake `3.22.1` to build the
+  main app
+- Only JDK 17 and Android SDK 35 for `LibreShare Lite`; it deliberately does not
+  use the NDK or `shara-core`
 - A C++17 compiler and CMake for the portable `shara-core` tests
 
 On Android 13+ allow notifications so the ongoing transfer notification and its
@@ -25,21 +37,30 @@ lazily from the **Media** tab and never blocks Wi-Fi Direct sharing.
 ## Build
 
 ```bash
-./gradlew assembleDebug
+# Main app (Kotlin/Compose + shara-core)
+./gradlew :app:assembleDebug
+
+# LibreShare Lite (pure Java, API 14+)
+./gradlew :lite:assembleDebug
+
+# Both APKs
+./gradlew :app:assembleDebug :lite:assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Gradle builds
-the JNI bridge and links the portable C++ core automatically; the Android SDK
-manager packages for NDK/CMake can be installed with:
+The APKs are written to `app/build/outputs/apk/debug/app-debug.apk` and
+`lite/build/outputs/apk/debug/lite-debug.apk`. Gradle builds the main app's JNI
+bridge and links the portable C++ core automatically; the Android SDK manager
+packages for NDK/CMake can be installed with:
 
 ```bash
 sdkmanager "cmake;3.22.1" "ndk;27.0.12077973"
 ```
 
-The HTTP API has Robolectric tests that exercise the real server over a socket:
+The HTTP APIs are tested over real sockets. The main app uses Robolectric; Lite
+uses plain JUnit with no Android runtime:
 
 ```bash
-./gradlew testDebugUnitTest
+./gradlew :app:testDebugUnitTest :lite:testDebugUnitTest
 ```
 
 The portable core is tested independently of Android:
@@ -50,11 +71,14 @@ cmake --build shara-core/build
 ctest --test-dir shara-core/build --output-on-failure
 ```
 
-Install it on a device with:
+Install either app on a device with:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r lite/build/outputs/apk/debug/lite-debug.apk
 ```
+
+The two application IDs are different, so both can be installed side by side.
 
 Release builds are not signed in CI; add a signing config before publishing.
 
@@ -70,7 +94,8 @@ Release builds are not signed in CI; add a signing config before publishing.
 3. Join that Wi-Fi network from another device and open
    `http://192.168.49.1:8080` in a browser.
 4. Enter the 6-digit PIN shown in the app, or request host approval if the
-   **Approval** mode is selected. The browser then receives an HttpOnly session
+   **Approval** mode is selected. Lite supports the PIN/Open toggle only and
+   reports approval as disabled. The browser then receives an HttpOnly session
    cookie and can use the file API.
 5. The embedded server serves the bundled web UI from
    `app/src/main/assets/web/` and exposes the JSON API it uses.
@@ -87,8 +112,9 @@ be toggled independently from the server switch.
 The **Shara** card in the Share tab controls the segmented transfer engine. The
 implementation lives in the top-level `shara-core/` directory as a portable
 C++17 library with a C ABI and **no Android, Kotlin or JNI dependencies**. The
-Android app reaches it through a thin `app/src/main/cpp/shara_jni.cpp` bridge, so
-the same core can be reused by a future `LibreShare Lite` build.
+Android app reaches it through a thin `app/src/main/cpp/shara_jni.cpp` bridge.
+`LibreShare Lite` does not link this NDK bridge: it keeps API 14 support with
+small pure-Java CRC32 and SHA-256 helpers instead.
 
 `shara-core` provides:
 
@@ -227,13 +253,24 @@ app/src/main/
 │   ├── wifi/                     WifiDirectManager (WifiP2pManager + StateFlow)
 │   └── ui/                       Material 3 theme and tab screens
 └── AndroidManifest.xml           Wi-Fi Direct, service and storage permissions
+
+lite/src/main/
+├── java/com/.../lite/            Pure-Java Lite activity, Wi-Fi Direct, server,
+│                                  file store, CRC32 and optional Downloads export
+├── res/                          Classic XML layout, strings and Holo theme
+└── AndroidManifest.xml           API 14 permissions, no AndroidX/Compose
 ```
 
 ## Notes and limitations
 
-- **LibreShare Lite (API 14) is not part of this codebase.** Only the main app
-  was migrated. `shara-core` is deliberately independent so a future Lite build
-  can link it without Compose or modern Android APIs.
+- **LibreShare Lite** is a separate pure-Java app for Android 4.0+. It does not
+  link `shara-core` because NDK 27 no longer supports `minSdk < 21`; CRC32 and
+  SHA-256 use small Java implementations instead. The shared web UI is reused
+  directly from `app/src/main/assets/web/`; no browser assets are duplicated.
+- Lite keeps its PIN and sessions in memory; upload staging, resumable state and
+  the file index persist under the private `files/share/` directory. It has no
+  foreground service or approval mode, and uses the conservative config
+  `concurrency: 2`, `chunkSizeBytes: 2097152`.
 - The foreground service uses the `dataSync` type. Android 15+ may impose a
   time limit on `dataSync` foreground services; very long transfers should be
   watched in that version.

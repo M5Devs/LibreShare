@@ -1,0 +1,3 @@
+<resources>
+    <style name="LiteTheme" parent="@android:style/Theme.Holo.Light" />
+</resources>
