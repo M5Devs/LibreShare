@@ -1,5 +1,7 @@
 package com.m5devs.libreshare.shara
 
+import com.m5devs.libreshare.transfer.TransferDirection
+import com.m5devs.libreshare.transfer.TransferTracker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -61,6 +63,8 @@ class SharaTransferRunner(
     private val transferId: String = "shara-$downloadId",
     private val expectedSha256: String? = null,
     private val expectedRemoteEtag: String? = null,
+    private val transferTracker: TransferTracker? = null,
+    private val trackingId: String = transferId,
 ) {
 
     internal var schedulerFactory: SharaSchedulerFactory = NativeSharaSchedulerFactory
@@ -87,6 +91,12 @@ class SharaTransferRunner(
         require(config.concurrency >= 1) { "concurrency must be positive" }
         require(config.chunkSizeBytes >= 1L) { "chunkSizeBytes must be positive" }
 
+        transferTracker?.start(
+            trackingId,
+            outputFile.name,
+            TransferDirection.INCOMING,
+            totalBytes,
+        )
         val destination = outputFile.absoluteFile
         val metadata = if (stateStore != null) {
             runCatching { segmentFetcher.metadata() }.getOrNull()
@@ -180,6 +190,10 @@ class SharaTransferRunner(
             )
             stateStore?.discardTransfer(transferId)
             currentState = null
+            transferTracker?.complete(
+                trackingId,
+                crcVerified = config.verifyChecksums && sha256.isNotEmpty(),
+            )
             result
         } catch (cancelled: CancellationException) {
             runCatching {
@@ -191,9 +205,11 @@ class SharaTransferRunner(
                     },
                 )
             }
+            transferTracker?.fail(trackingId, cancelled.message ?: "Transfer cancelled")
             throw cancelled
         } catch (error: Throwable) {
             runCatching { persistTerminal(SharaTransferStatus.FAILED) }
+            transferTracker?.fail(trackingId, error.message ?: error.javaClass.simpleName)
             throw error
         } finally {
             output.close()
@@ -246,7 +262,15 @@ class SharaTransferRunner(
                         if (!accepted && checksumValid) {
                             throw IOException("Shara rejected completed segment ${segment.index}")
                         }
-                        if (accepted) onCompleted(segment, crc32)
+                        if (accepted) {
+                            onCompleted(segment, crc32)
+                            val transferProgress = scheduler.progress()
+                            transferTracker?.update(
+                                trackingId,
+                                transferProgress.bytesTransferred,
+                                transferProgress.totalBytes,
+                            )
+                        }
                     } catch (error: IOException) {
                         if (!scheduler.fail(segment.index)) throw error
                     }

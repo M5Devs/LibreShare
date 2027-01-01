@@ -2,9 +2,11 @@ package com.m5devs.libreshare.lite;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -18,6 +20,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,6 +41,9 @@ public final class MainActivity extends Activity {
     private TextView passphraseView;
     private TextView urlView;
     private TextView pinView;
+    private TextView transferStatusView;
+    private TextView messageHistoryView;
+    private EditText messageInputView;
     private Button shareButton;
     private Button pickButton;
     private CheckBox openAccessView;
@@ -62,6 +68,9 @@ public final class MainActivity extends Activity {
         passphraseView = (TextView) findViewById(R.id.passphrase);
         urlView = (TextView) findViewById(R.id.server_url);
         pinView = (TextView) findViewById(R.id.pin);
+        transferStatusView = (TextView) findViewById(R.id.transfer_status);
+        messageHistoryView = (TextView) findViewById(R.id.message_history);
+        messageInputView = (EditText) findViewById(R.id.message_input);
         shareButton = (Button) findViewById(R.id.share_button);
         pickButton = (Button) findViewById(R.id.pick_file);
         openAccessView = (CheckBox) findViewById(R.id.open_access);
@@ -71,9 +80,62 @@ public final class MainActivity extends Activity {
         auth = new LiteAuth(false, LiteAuth.randomPin());
         server = new LiteWebServer(store, 8080, new LiteAndroidAssets(this),
             new LiteStorage(this), auth, "LibreShare Lite");
+        server.getTransferTracker().setListener(new LiteTransferTracker.Listener() {
+            @Override
+            public void onTransfersChanged() {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshTransferStatus();
+                    }
+                });
+            }
+        });
+        store.setTextListener(new LiteFileStore.TextListener() {
+            @Override
+            public void onTextChanged() {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshMessages();
+                    }
+                });
+            }
+        });
+        findViewById(R.id.send_message).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                String text = messageInputView.getText().toString();
+                if (store.setSharedText(text, LiteTextMessage.Source.APP) != null) {
+                    messageInputView.setText("");
+                    refreshMessages();
+                }
+            }
+        });
         fileAdapter = new ArrayAdapter<LiteFile>(this, android.R.layout.simple_list_item_1,
             new ArrayList<LiteFile>());
         fileListView.setAdapter(fileAdapter);
+        fileListView.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                LiteFile file = fileAdapter.getItem(position);
+                if (file != null && !LiteFileOpener.open(MainActivity.this, file)) {
+                    Toast.makeText(MainActivity.this, R.string.open_failed, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        fileListView.setOnItemLongClickListener(
+            new android.widget.AdapterView.OnItemLongClickListener() {
+                @Override
+                public boolean onItemLongClick(android.widget.AdapterView<?> parent, View view,
+                                               int position, long id) {
+                    LiteFile file = fileAdapter.getItem(position);
+                    if (file != null) {
+                        confirmDelete(file);
+                    }
+                    return true;
+                }
+            });
         store.setListener(new LiteFileStore.Listener() {
             @Override
             public void onFilesChanged() {
@@ -192,6 +254,8 @@ public final class MainActivity extends Activity {
 
         updatePinDisplay();
         refreshFiles();
+        refreshTransferStatus();
+        refreshMessages();
     }
 
     @Override
@@ -379,6 +443,90 @@ public final class MainActivity extends Activity {
             fileAdapter.add(file);
         }
         fileAdapter.notifyDataSetChanged();
+    }
+
+    private void refreshTransferStatus() {
+        if (transferStatusView == null || server == null) {
+            return;
+        }
+        List<LiteTransferTracker.Transfer> transfers = server.getTransferTracker().snapshot();
+        if (transfers.isEmpty()) {
+            transferStatusView.setText(R.string.no_transfers);
+            return;
+        }
+        LiteTransferTracker.Transfer transfer = transfers.get(transfers.size() - 1);
+        if (transfer.status == LiteTransferTracker.Status.COMPLETED) {
+            transferStatusView.setText(getString(R.string.transfer_done, transfer.fileName));
+            return;
+        }
+        if (transfer.status == LiteTransferTracker.Status.FAILED) {
+            transferStatusView.setText(getString(R.string.transfer_error, transfer.fileName));
+            return;
+        }
+        String direction = getString(transfer.direction == LiteTransferTracker.Direction.INCOMING
+            ? R.string.incoming : R.string.outgoing);
+        String text = getString(
+            R.string.transfer_status,
+            direction + " " + transfer.fileName,
+            Math.round(transfer.getFraction() * 100),
+            LiteFormat.bytes(transfer.bytesTransferred),
+            LiteFormat.bytes(transfer.totalBytes),
+            LiteFormat.bytes(transfer.speedBytesPerSec)
+        );
+        if (transfer.etaSeconds > 0L) {
+            text += getString(R.string.transfer_eta, formatDuration(transfer.etaSeconds));
+        }
+        transferStatusView.setText(text);
+    }
+
+    private void refreshMessages() {
+        if (messageHistoryView == null || store == null) {
+            return;
+        }
+        List<LiteTextMessage> messages = store.getTextHistory();
+        StringBuilder text = new StringBuilder();
+        int start = Math.max(0, messages.size() - 12);
+        for (int i = messages.size() - 1; i >= start; i--) {
+            LiteTextMessage message = messages.get(i);
+            String source = getString(message.source == LiteTextMessage.Source.APP
+                ? R.string.message_source_app : R.string.message_source_browser);
+            text.append(source).append(": ").append(message.text).append('\n');
+        }
+        messageHistoryView.setText(text.toString().trim());
+    }
+
+    private void confirmDelete(final LiteFile file) {
+        new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.delete_file, file.getName()))
+            .setPositiveButton(R.string.delete, new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    if (store.remove(file.getId())) {
+                        refreshFiles();
+                        Toast.makeText(MainActivity.this,
+                            getString(R.string.file_deleted, file.getName()),
+                            Toast.LENGTH_SHORT).show();
+                    }
+                }
+            })
+            .setNegativeButton(R.string.cancel, null)
+            .show();
+    }
+
+    private static String formatDuration(long seconds) {
+        if (seconds <= 0L) {
+            return "0s";
+        }
+        long hours = seconds / 3600L;
+        long minutes = (seconds % 3600L) / 60L;
+        long secs = seconds % 60L;
+        if (hours > 0L) {
+            return String.format(java.util.Locale.US, "%dh %02dm", hours, minutes);
+        }
+        if (minutes > 0L) {
+            return String.format(java.util.Locale.US, "%dm %02ds", minutes, secs);
+        }
+        return secs + "s";
     }
 
     private void updatePinDisplay() {

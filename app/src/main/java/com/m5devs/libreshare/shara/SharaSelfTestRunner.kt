@@ -6,6 +6,7 @@ import com.m5devs.libreshare.auth.AuthMode
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.server.SharedFileStore
+import com.m5devs.libreshare.transfer.TransferTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,6 +34,7 @@ class SharaSelfTestRunner(
     private val server: LocalWebServer,
     private val auth: AuthManager,
     private val settings: SharaSettings,
+    private val transferTracker: TransferTracker? = null,
 ) {
 
     suspend fun run(): SharaSelfTestResult = withContext(Dispatchers.IO) {
@@ -70,6 +72,7 @@ class SharaSelfTestRunner(
                 baseUrl = "http://127.0.0.1:${server.port}",
                 downloadId = shared.id,
                 authHeaders = headers,
+                transferTracker = transferTracker,
             ).download(outputFile, shared.size, testConfig)
 
             val expected = SharaNative.sha256File(payloadFile)

@@ -28,17 +28,23 @@ public final class LiteFileStore {
         void onCompleted(LiteFile file);
     }
 
+    public interface TextListener {
+        void onTextChanged();
+    }
+
     public static final class AppendResult {
         public final long offset;
         public final long total;
         public final boolean completed;
         public final LiteFile file;
+        public final long receivedBytes;
 
-        AppendResult(long offset, long total, boolean completed, LiteFile file) {
+        AppendResult(long offset, long total, boolean completed, LiteFile file, long receivedBytes) {
             this.offset = offset;
             this.total = total;
             this.completed = completed;
             this.file = file;
+            this.receivedBytes = receivedBytes;
         }
     }
 
@@ -66,9 +72,11 @@ public final class LiteFileStore {
     private final File indexFile;
     private final Object lock = new Object();
     private final List<LiteFile> files = new ArrayList<LiteFile>();
+    private final List<LiteTextMessage> messages = new ArrayList<LiteTextMessage>();
     private final Map<String, UploadSession> uploads = new LinkedHashMap<String, UploadSession>();
     private volatile String sharedText = "";
     private volatile Listener listener;
+    private volatile TextListener textListener;
     private volatile ExportHandler exportHandler;
 
     public LiteFileStore(Context context) {
@@ -96,6 +104,10 @@ public final class LiteFileStore {
         this.exportHandler = exportHandler;
     }
 
+    public void setTextListener(TextListener textListener) {
+        this.textListener = textListener;
+    }
+
     public List<LiteFile> list() {
         synchronized (lock) {
             return new ArrayList<LiteFile>(files);
@@ -115,8 +127,35 @@ public final class LiteFileStore {
         return sharedText;
     }
 
-    public void setSharedText(String text) {
-        sharedText = text == null ? "" : text;
+    public List<LiteTextMessage> getTextHistory() {
+        synchronized (lock) {
+            return new ArrayList<LiteTextMessage>(messages);
+        }
+    }
+
+    public LiteTextMessage setSharedText(String text, LiteTextMessage.Source source) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.length() == 0) {
+            return null;
+        }
+        LiteTextMessage message = new LiteTextMessage(
+            newId(),
+            trimmed,
+            source == null ? LiteTextMessage.Source.BROWSER : source,
+            System.currentTimeMillis()
+        );
+        synchronized (lock) {
+            sharedText = trimmed;
+            messages.add(message);
+            while (messages.size() > 100) {
+                messages.remove(0);
+            }
+        }
+        TextListener current = textListener;
+        if (current != null) {
+            current.onTextChanged();
+        }
+        return message;
     }
 
     public String initUpload(String name, long totalBytes) throws UploadTooLargeException {
@@ -191,11 +230,12 @@ public final class LiteFileStore {
             addRange(session.ranges, offset, offset + length);
             saveMetaLocked(session);
             long committed = committedOffset(session.ranges);
+            long received = receivedBytes(session.ranges);
             if (committed >= total) {
                 completedFile = finalizeUploadLocked(session, total);
-                result = new AppendResult(committed, total, true, completedFile);
+                result = new AppendResult(committed, total, true, completedFile, received);
             } else {
-                result = new AppendResult(committed, total, false, null);
+                result = new AppendResult(committed, total, false, null, received);
             }
         }
         if (completedFile != null) {
@@ -269,6 +309,32 @@ public final class LiteFileStore {
         return shared;
     }
 
+    public boolean remove(String id) {
+        LiteFile removed = null;
+        synchronized (lock) {
+            for (int i = 0; i < files.size(); i++) {
+                if (files.get(i).getId().equals(id)) {
+                    removed = files.remove(i);
+                    saveIndexLocked();
+                    break;
+                }
+            }
+        }
+        if (removed == null) {
+            return false;
+        }
+        try {
+            File root = sharedDir.getCanonicalFile();
+            File target = new File(removed.getPath()).getCanonicalFile();
+            if (target.getPath().startsWith(root.getPath() + File.separator)) {
+                target.delete();
+            }
+        } catch (IOException ignored) {
+        }
+        notifyChanged();
+        return true;
+    }
+
     public LiteFile addFromFile(File source, String displayName, String mimeType) {
         if (source == null || !source.isFile() || !source.canRead()) {
             return null;
@@ -312,7 +378,8 @@ public final class LiteFileStore {
             target.length() > 0 ? target.length() : total,
             guessMimeType(session.name),
             System.currentTimeMillis(),
-            target.getAbsolutePath()
+            target.getAbsolutePath(),
+            LiteFile.Origin.RECEIVED
         );
         files.add(0, shared);
         saveIndexLocked();
@@ -396,13 +463,15 @@ public final class LiteFileStore {
                 if (file == null || !file.isFile()) {
                     continue;
                 }
+                String origin = LiteJson.string(json, "origin", "shared");
                 files.add(new LiteFile(
                     LiteJson.string(json, "id", ""),
                     LiteJson.string(json, "name", file.getName()),
                     LiteJson.number(json, "size", file.length()),
                     LiteJson.string(json, "type", guessMimeType(file.getName())),
                     LiteJson.number(json, "uploadedAt", file.lastModified()),
-                    path
+                    path,
+                    "received".equals(origin) ? LiteFile.Origin.RECEIVED : LiteFile.Origin.SHARED
                 ));
             }
         } catch (Exception ignored) {
@@ -424,6 +493,8 @@ public final class LiteFileStore {
                 .append(",\"type\":").append(LiteJson.quote(file.getType()))
                 .append(",\"uploadedAt\":").append(file.getUploadedAt())
                 .append(",\"path\":").append(LiteJson.quote(file.getPath()))
+                .append(",\"origin\":").append(LiteJson.quote(
+                    file.getOrigin().name().toLowerCase(Locale.US)))
                 .append('}');
         }
         json.append(']');
@@ -544,6 +615,14 @@ public final class LiteFileStore {
             committed = Math.max(committed, range[1]);
         }
         return committed;
+    }
+
+    private static long receivedBytes(List<long[]> ranges) {
+        long bytes = 0L;
+        for (long[] range : ranges) {
+            bytes += Math.max(0L, range[1] - range[0]);
+        }
+        return bytes;
     }
 
     private static void copyExactly(InputStream input, RandomAccessFile output, long length) throws IOException {

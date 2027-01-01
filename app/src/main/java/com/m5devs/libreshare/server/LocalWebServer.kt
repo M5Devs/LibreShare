@@ -14,6 +14,8 @@ import com.m5devs.libreshare.shara.SharaNative
 import com.m5devs.libreshare.shara.SharaServerConfig
 import com.m5devs.libreshare.storage.StorageInfo
 import com.m5devs.libreshare.storage.StorageInfoProvider
+import com.m5devs.libreshare.transfer.TransferDirection
+import com.m5devs.libreshare.transfer.TransferTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +66,7 @@ class LocalWebServer(
     },
     private val crc32Provider: (ByteArray) -> Long = { SharaNative.crc32(it) },
     private val sha256FileProvider: (File) -> String? = { SharaNative.sha256File(it) },
+    private val transferTracker: TransferTracker = TransferTracker(),
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -257,8 +260,14 @@ class LocalWebServer(
                 "/api/text" -> {
                     val body = readJsonBody(request.contentLength, exchange.input)
                     val text = body?.optString("text").orEmpty()
-                    store.sharedText = text
-                    sendJson(exchange, 200, JSONObject().put("message", "Text updated").put("text", text))
+                    val message = store.setSharedText(text, TextSource.BROWSER)
+                    sendJson(
+                        exchange,
+                        200,
+                        JSONObject()
+                            .put("message", "Text updated")
+                            .put("text", message?.text ?: text),
+                    )
                 }
                 "/api/auth/pin" -> handlePinAuthentication(request, exchange)
                 "/api/auth/request-approval" -> handleApprovalRequest(request, exchange)
@@ -424,6 +433,7 @@ class LocalWebServer(
         val total = body.optLong("size", 0)
         try {
             val uploadId = store.initUpload(name, total)
+            transferTracker.start(uploadId, name, TransferDirection.INCOMING, total)
             sendJson(exchange, 200, JSONObject().put("uploadId", uploadId))
         } catch (e: UploadTooLargeException) {
             sendJson(exchange, 400, JSONObject().put("error", e.message))
@@ -469,6 +479,7 @@ class LocalWebServer(
                 val bytes = readExactBytes(exchange.input, length)
                 val actual = crc32Provider(bytes) and 0xFFFFFFFFL
                 if (actual != expectedCrc) {
+                    transferTracker.fail(uploadId, "CRC32 mismatch")
                     sendJson(
                         exchange,
                         422,
@@ -489,6 +500,15 @@ class LocalWebServer(
             } else {
                 store.appendChunk(uploadId, offset, total, length, exchange.input)
             }
+            transferTracker.update(
+                uploadId,
+                result.receivedBytes,
+                result.total,
+                crcVerified = expectedCrc != null,
+            )
+            if (result.completed) {
+                transferTracker.complete(uploadId, crcVerified = expectedCrc != null)
+            }
             val json = JSONObject()
                 .put("offset", result.offset)
                 .put("total", result.total)
@@ -506,12 +526,15 @@ class LocalWebServer(
             sendJson(exchange, 200, json)
         } catch (e: OffsetMismatchException) {
             if (!bodyConsumed) drain(exchange.input, length)
+            transferTracker.fail(uploadId, e.message)
             sendJson(exchange, 409, JSONObject().put("offset", e.currentOffset))
         } catch (e: UploadTooLargeException) {
             if (!bodyConsumed) drain(exchange.input, length)
+            transferTracker.fail(uploadId, e.message)
             sendJson(exchange, 413, JSONObject().put("error", e.message))
         } catch (e: IOException) {
             if (!bodyConsumed) drain(exchange.input, length)
+            transferTracker.fail(uploadId, e.message)
             sendJson(exchange, 400, JSONObject().put("error", "Could not read chunk"))
         }
     }
@@ -555,9 +578,28 @@ class LocalWebServer(
         exchange.responded = true
         if (request.method == "HEAD" || length == 0L) return
 
-        file.inputStream().use { input ->
-            if (start > 0) input.skipFully(start)
-            copyStream(input, exchange.output, length)
+        val trackingId = "download-${shared.id}-${System.nanoTime()}"
+        transferTracker.start(trackingId, shared.name, TransferDirection.OUTGOING, total)
+        if (start > 0L) transferTracker.update(trackingId, start, total)
+        try {
+            file.inputStream().use { input ->
+                if (start > 0) input.skipFully(start)
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var remaining = length
+                var sent = start
+                while (remaining > 0L) {
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (read < 0) throw IOException("Unexpected end of file")
+                    exchange.output.write(buffer, 0, read)
+                    remaining -= read
+                    sent += read
+                    transferTracker.update(trackingId, sent, total)
+                }
+            }
+            transferTracker.complete(trackingId)
+        } catch (e: IOException) {
+            transferTracker.fail(trackingId, e.message)
+            throw e
         }
     }
 

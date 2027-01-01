@@ -65,6 +65,7 @@ public final class LiteWebServer {
     private final Storage storage;
     private final LiteAuth auth;
     private final String hostName;
+    private final LiteTransferTracker transferTracker = new LiteTransferTracker();
     private final Object lifecycleLock = new Object();
     private volatile ServerSocket serverSocket;
     private volatile ExecutorService executor;
@@ -150,6 +151,10 @@ public final class LiteWebServer {
     public int getPort() {
         ServerSocket socket = serverSocket;
         return socket == null ? requestedPort : socket.getLocalPort();
+    }
+
+    public LiteTransferTracker getTransferTracker() {
+        return transferTracker;
     }
 
     private void acceptLoop() {
@@ -298,9 +303,10 @@ public final class LiteWebServer {
                 return;
             }
             String text = LiteJson.string(body, "text", "");
-            store.setSharedText(text);
+            LiteTextMessage message = store.setSharedText(text, LiteTextMessage.Source.BROWSER);
             sendJson(output, 200,
-                "{\"message\":\"Text updated\",\"text\":" + LiteJson.quote(text) + "}", null);
+                "{\"message\":\"Text updated\",\"text\":"
+                    + LiteJson.quote(message == null ? text : message.text) + "}", null);
         } else if ("/api/auth/pin".equals(path)) {
             handlePin(request, input, output);
         } else if ("/api/auth/request-approval".equals(path)) {
@@ -346,6 +352,7 @@ public final class LiteWebServer {
         long size = LiteJson.number(body, "size", 0L);
         try {
             String uploadId = store.initUpload(name, size);
+            transferTracker.start(uploadId, name, LiteTransferTracker.Direction.INCOMING, size);
             sendJson(output, 200, "{\"uploadId\":" + LiteJson.quote(uploadId) + "}", null);
         } catch (LiteFileStore.UploadTooLargeException e) {
             sendJson(output, 400, "{\"error\":" + LiteJson.quote(e.getMessage()) + "}", null);
@@ -402,6 +409,7 @@ public final class LiteWebServer {
                 byte[] bytes = readExact(input, length);
                 long actual = LiteCrc32.compute(bytes);
                 if (actual != expectedCrc.longValue()) {
+                    transferTracker.fail(uploadId, "CRC32 mismatch");
                     sendJson(output, 422,
                         "{\"error\":\"CRC32 mismatch\",\"expected\":" + expectedCrc
                             + ",\"actual\":" + actual + "}", null);
@@ -412,6 +420,11 @@ public final class LiteWebServer {
             } else {
                 consumed = true;
                 result = store.appendChunk(uploadId, offset, total, length, input);
+            }
+            transferTracker.update(uploadId, result.receivedBytes, result.total,
+                expectedCrc != null);
+            if (result.completed) {
+                transferTracker.complete(uploadId);
             }
             StringBuilder json = new StringBuilder();
             json.append("{\"offset\":").append(result.offset)
@@ -429,16 +442,19 @@ public final class LiteWebServer {
             if (!consumed) {
                 drain(input, length);
             }
+            transferTracker.fail(uploadId, e.getMessage());
             sendJson(output, 409, "{\"offset\":" + e.currentOffset + "}", null);
         } catch (LiteFileStore.UploadTooLargeException e) {
             if (!consumed) {
                 drain(input, length);
             }
+            transferTracker.fail(uploadId, e.getMessage());
             sendJson(output, 413, "{\"error\":" + LiteJson.quote(e.getMessage()) + "}", null);
         } catch (IOException e) {
             if (!consumed) {
                 drain(input, length);
             }
+            transferTracker.fail(uploadId, e.getMessage());
             sendJson(output, 400, "{\"error\":\"Could not read chunk\"}", null);
         }
     }
@@ -481,10 +497,31 @@ public final class LiteWebServer {
         if ("HEAD".equals(request.method) || length == 0L) {
             return;
         }
+        String trackingId = "download-" + shared.getId() + "-" + System.nanoTime();
+        transferTracker.start(trackingId, shared.getName(), LiteTransferTracker.Direction.OUTGOING, total);
+        if (start > 0L) {
+            transferTracker.update(trackingId, start, total, false);
+        }
         FileInputStream input = new FileInputStream(file);
         try {
             skipFully(input, start);
-            copy(input, output, length);
+            byte[] buffer = new byte[16 * 1024];
+            long remaining = length;
+            long sent = start;
+            while (remaining > 0L) {
+                int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                if (read < 0) {
+                    throw new IOException("Unexpected end of file");
+                }
+                output.write(buffer, 0, read);
+                remaining -= read;
+                sent += read;
+                transferTracker.update(trackingId, sent, total, false);
+            }
+            transferTracker.complete(trackingId);
+        } catch (IOException e) {
+            transferTracker.fail(trackingId, e.getMessage());
+            throw e;
         } finally {
             input.close();
         }

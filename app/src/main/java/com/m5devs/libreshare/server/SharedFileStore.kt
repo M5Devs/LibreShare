@@ -18,6 +18,23 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+enum class FileOrigin {
+    SHARED,
+    RECEIVED,
+}
+
+enum class TextSource {
+    APP,
+    BROWSER,
+}
+
+data class TextMessage(
+    val id: String,
+    val text: String,
+    val source: TextSource,
+    val at: Long,
+)
+
 data class SharedFile(
     val id: String,
     val name: String,
@@ -25,6 +42,7 @@ data class SharedFile(
     val type: String,
     val uploadedAt: Long,
     val path: String,
+    val origin: FileOrigin = FileOrigin.SHARED,
     val exportedPath: String? = null,
     val exportedUri: String? = null,
     val exportError: String? = null,
@@ -36,6 +54,7 @@ data class SharedFile(
         .put("type", type)
         .put("uploadedAt", isoTime(uploadedAt))
         .put("ownedByApp", false)
+        .put("origin", origin.name.lowercase(Locale.US))
         .put("exportedPath", exportedPath ?: JSONObject.NULL)
         .put("exportedUri", exportedUri ?: JSONObject.NULL)
         .put("exportError", exportError ?: JSONObject.NULL)
@@ -72,6 +91,7 @@ class SharedFileStore(private val context: Context) {
     private val lock = Any()
     private val files = mutableListOf<SharedFile>()
     private val uploads = mutableMapOf<String, UploadSession>()
+    private val messages = mutableListOf<TextMessage>()
 
     @Volatile
     var sharedText: String = ""
@@ -79,6 +99,30 @@ class SharedFileStore(private val context: Context) {
     /** Called after the listing changes so the service can refresh its UI state. */
     @Volatile
     var onChange: (() -> Unit)? = null
+
+    /** Called for text sent by either the app or a browser. */
+    @Volatile
+    var onTextChange: ((TextMessage) -> Unit)? = null
+
+    fun textHistory(): List<TextMessage> = synchronized(lock) { messages.toList() }
+
+    fun setSharedText(text: String, source: TextSource): TextMessage? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val message = TextMessage(
+            id = newId(),
+            text = trimmed,
+            source = source,
+            at = System.currentTimeMillis(),
+        )
+        synchronized(lock) {
+            sharedText = trimmed
+            messages.add(message)
+            while (messages.size > MAX_TEXT_MESSAGES) messages.removeAt(0)
+        }
+        onTextChange?.invoke(message)
+        return message
+    }
 
     init {
         synchronized(lock) { loadIndexLocked() }
@@ -122,6 +166,7 @@ class SharedFileStore(private val context: Context) {
             type = mime,
             uploadedAt = System.currentTimeMillis(),
             path = target.absolutePath,
+            origin = FileOrigin.SHARED,
         )
         synchronized(lock) {
             files.add(0, shared)
@@ -141,7 +186,7 @@ class SharedFileStore(private val context: Context) {
             }
         }
         val shared = removed ?: return false
-        File(shared.path).delete()
+        deleteStoredFile(shared.path)
         onChange?.invoke()
         return true
     }
@@ -169,6 +214,7 @@ class SharedFileStore(private val context: Context) {
             type = mimeType,
             uploadedAt = System.currentTimeMillis(),
             path = target.absolutePath,
+            origin = FileOrigin.SHARED,
         )
         synchronized(lock) {
             files.add(0, shared)
@@ -228,19 +274,21 @@ class SharedFileStore(private val context: Context) {
             copyExactly(input, raf, length)
         }
 
-        val committed = synchronized(lock) {
+        val progress = synchronized(lock) {
             addRange(session.ranges, offset, offset + length)
             saveMetaLocked(session)
-            committedOffset(session.ranges)
+            committedOffset(session.ranges) to receivedBytes(session.ranges)
         }
+        val committed = progress.first
+        val received = progress.second
 
         if (committed >= total) {
             val shared = synchronized(lock) { finalizeUploadLocked(session, total) }
             onChange?.invoke()
             val exported = exportCompleted(shared)
-            return AppendResult(committed, total, completed = true, file = exported)
+            return AppendResult(committed, total, completed = true, file = exported, receivedBytes = received)
         }
-        return AppendResult(committed, total, completed = false, file = null)
+        return AppendResult(committed, total, completed = false, file = null, receivedBytes = received)
     }
 
     fun cancelUpload(id: String) {
@@ -274,6 +322,7 @@ class SharedFileStore(private val context: Context) {
             type = guessMimeType(session.name),
             uploadedAt = System.currentTimeMillis(),
             path = target.absolutePath,
+            origin = FileOrigin.RECEIVED,
         )
         files.add(0, shared)
         saveIndexLocked()
@@ -351,6 +400,20 @@ class SharedFileStore(private val context: Context) {
                 val path = json.optString("path")
                 val file = File(path)
                 if (path.isEmpty() || !file.exists()) continue
+                val exportedPath = json.optString("exportedPath").takeIf { it.isNotEmpty() }
+                val exportedUri = json.optString("exportedUri").takeIf { it.isNotEmpty() }
+                val origin = when (json.optString("origin").lowercase(Locale.US)) {
+                    "received" -> FileOrigin.RECEIVED
+                    "shared" -> FileOrigin.SHARED
+                    // Older indexes predate origin tracking. Exported entries
+                    // were completed browser uploads, so they are the closest
+                    // safe migration signal available.
+                    else -> if (exportedPath != null || exportedUri != null) {
+                        FileOrigin.RECEIVED
+                    } else {
+                        FileOrigin.SHARED
+                    }
+                }
                 files.add(
                     SharedFile(
                         id = json.getString("id"),
@@ -359,8 +422,9 @@ class SharedFileStore(private val context: Context) {
                         type = json.optString("type", guessMimeType(file.name)),
                         uploadedAt = json.optLong("uploadedAt", file.lastModified()),
                         path = path,
-                        exportedPath = json.optString("exportedPath").takeIf { it.isNotEmpty() },
-                        exportedUri = json.optString("exportedUri").takeIf { it.isNotEmpty() },
+                        origin = origin,
+                        exportedPath = exportedPath,
+                        exportedUri = exportedUri,
                         exportError = json.optString("exportError").takeIf { it.isNotEmpty() },
                     ),
                 )
@@ -380,7 +444,11 @@ class SharedFileStore(private val context: Context) {
                     .put("size", file.size)
                     .put("type", file.type)
                     .put("uploadedAt", file.uploadedAt)
-                    .put("path", file.path),
+                    .put("path", file.path)
+                    .put("origin", file.origin.name.lowercase(Locale.US))
+                    .put("exportedPath", file.exportedPath ?: JSONObject.NULL)
+                    .put("exportedUri", file.exportedUri ?: JSONObject.NULL)
+                    .put("exportError", file.exportError ?: JSONObject.NULL),
             )
         }
         atomicWrite(indexFile, array.toString())
@@ -393,6 +461,13 @@ class SharedFileStore(private val context: Context) {
             target.writeText(content)
             temp.delete()
         }
+    }
+
+    private fun deleteStoredFile(path: String) {
+        val root = runCatching { sharedDir.canonicalFile }.getOrNull() ?: return
+        val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+        val prefix = root.path + File.separator
+        if (target.path.startsWith(prefix)) target.delete()
     }
 
     private fun uniqueFile(name: String): File {
@@ -460,6 +535,9 @@ class SharedFileStore(private val context: Context) {
         return committed
     }
 
+    private fun receivedBytes(ranges: List<LongArray>): Long =
+        ranges.sumOf { (it[1] - it[0]).coerceAtLeast(0L) }
+
     private fun copyExactly(input: InputStream, output: RandomAccessFile, length: Long) {
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var remaining = length
@@ -482,6 +560,7 @@ class SharedFileStore(private val context: Context) {
         val total: Long,
         val completed: Boolean,
         val file: SharedFile?,
+        val receivedBytes: Long,
     )
 
     companion object {
@@ -489,6 +568,7 @@ class SharedFileStore(private val context: Context) {
         private const val GIB = 1024L * MIB
         private const val MAX_CHUNK_BYTES = 64 * MIB
         private const val MAX_UPLOAD_BYTES = 8 * GIB
+        private const val MAX_TEXT_MESSAGES = 100
         private val ID_PATTERN = Regex("[0-9a-f]{32}")
     }
 }

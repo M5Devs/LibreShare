@@ -92,6 +92,9 @@ import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import com.m5devs.libreshare.export.FileOpener
+import com.m5devs.libreshare.ui.RoomScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -196,6 +199,7 @@ private fun LibreShareScreen(
                             when (selectedTab) {
                                 1 -> R.string.apps_title
                                 2 -> R.string.media_title
+                                3 -> R.string.room_title
                                 else -> R.string.app_name
                             },
                         ),
@@ -224,6 +228,12 @@ private fun LibreShareScreen(
                     icon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_media)) },
                 )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) },
+                    label = { Text(stringResource(R.string.tab_room)) },
+                )
             }
         },
     ) { padding ->
@@ -238,6 +248,11 @@ private fun LibreShareScreen(
                 modifier = Modifier.padding(padding),
                 onEnsureMediaPermission = onEnsureMediaPermission,
                 onOpenSystemPicker = onOpenSystemPicker,
+                onMessage = showMessage,
+            )
+            3 -> RoomTab(
+                viewModel = viewModel,
+                modifier = Modifier.padding(padding),
                 onMessage = showMessage,
             )
             else -> ShareTab(
@@ -376,6 +391,40 @@ private fun ShareTab(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun RoomTab(
+    viewModel: MainViewModel,
+    modifier: Modifier,
+    onMessage: (String) -> Unit,
+) {
+    val transfers by viewModel.transfers.collectAsStateWithLifecycle()
+    val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val files by viewModel.files.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    RoomScreen(
+        transfers = transfers,
+        messages = messages,
+        files = files,
+        onSendText = viewModel::sendText,
+        onCopyText = { value ->
+            clipboard.setText(AnnotatedString(value))
+            onMessage(context.getString(R.string.copied))
+        },
+        onOpenFile = { file ->
+            if (!FileOpener.open(context, file)) {
+                Toast.makeText(context, R.string.file_open_failed, Toast.LENGTH_LONG).show()
+            }
+        },
+        onDeleteFile = { file ->
+            viewModel.deleteFile(file.id)
+            onMessage(context.getString(R.string.file_deleted, file.name))
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable

@@ -30,6 +30,10 @@ import com.m5devs.libreshare.shara.SharaSelfTestRunner
 import com.m5devs.libreshare.shara.SharaSettings
 import com.m5devs.libreshare.wifi.WifiDirectManager
 import com.m5devs.libreshare.wifi.WifiDirectState
+import com.m5devs.libreshare.server.TextMessage
+import com.m5devs.libreshare.server.TextSource
+import com.m5devs.libreshare.transfer.ActiveTransfer
+import com.m5devs.libreshare.transfer.TransferTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +63,7 @@ class ShareForegroundService : Service() {
     private lateinit var wifi: WifiDirectManager
     private lateinit var auth: AuthManager
     private lateinit var sharaSettings: SharaSettings
+    private lateinit var transferTracker: TransferTracker
 
     val authState: StateFlow<AuthSnapshot>
         get() = auth.state
@@ -74,6 +79,12 @@ class ShareForegroundService : Service() {
 
     private val _files = MutableStateFlow<List<SharedFile>>(emptyList())
     val files: StateFlow<List<SharedFile>> = _files.asStateFlow()
+
+    private val _messages = MutableStateFlow<List<TextMessage>>(emptyList())
+    val messages: StateFlow<List<TextMessage>> = _messages.asStateFlow()
+
+    val transfers: StateFlow<List<ActiveTransfer>>
+        get() = transferTracker.state
 
     private val _addingFiles = MutableStateFlow(false)
     val addingFiles: StateFlow<Boolean> = _addingFiles.asStateFlow()
@@ -99,15 +110,21 @@ class ShareForegroundService : Service() {
         super.onCreate()
         store = SharedFileStore(applicationContext)
         _files.value = store.list()
+        _messages.value = store.textHistory()
         store.onChange = { refreshFiles() }
+        store.onTextChange = {
+            _messages.value = store.textHistory()
+        }
         auth = AuthManager(SharedPreferencesAuthSettings(applicationContext))
         sharaSettings = SharaSettings(applicationContext)
+        transferTracker = TransferTracker()
         server = LocalWebServer(
             applicationContext,
             store,
             hostName = { deviceName() },
             auth = auth,
             sharaConfigProvider = { sharaSettings.serverConfig() },
+            transferTracker = transferTracker,
         )
         wifi = WifiDirectManager(applicationContext)
         createNotificationChannel()
@@ -176,6 +193,17 @@ class ShareForegroundService : Service() {
         }
     }
 
+    fun removeSharedFile(id: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { store.remove(id) }
+            refreshFiles()
+        }
+    }
+
+    fun sendText(text: String) {
+        store.setSharedText(text, TextSource.APP)
+    }
+
     fun setAuthMode(mode: AuthMode) {
         auth.setMode(mode)
         if (foregroundStarted) ensureForeground()
@@ -219,6 +247,7 @@ class ShareForegroundService : Service() {
                     server = server,
                     auth = auth,
                     settings = sharaSettings,
+                    transferTracker = transferTracker,
                 ).run()
             } catch (e: Exception) {
                 _sharaSelfTestError.value = e.message ?: e.javaClass.simpleName
@@ -461,6 +490,7 @@ class ShareForegroundService : Service() {
 
     override fun onDestroy() {
         store.onChange = null
+        store.onTextChange = null
         scope.cancel()
         if (foregroundStarted) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

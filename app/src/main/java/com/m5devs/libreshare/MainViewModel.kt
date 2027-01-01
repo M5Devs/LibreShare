@@ -26,6 +26,8 @@ import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.storage.StorageInfo
 import com.m5devs.libreshare.storage.StorageInfoProvider
 import com.m5devs.libreshare.wifi.WifiDirectState
+import com.m5devs.libreshare.server.TextMessage
+import com.m5devs.libreshare.transfer.ActiveTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +49,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _service = MutableStateFlow<ShareForegroundService?>(null)
     private val pendingFiles = mutableListOf<Uri>()
     private val pendingFileShares = mutableListOf<PendingFileShare>()
+    private val pendingText = mutableListOf<String>()
     private val storageProvider = StorageInfoProvider(app)
     private val appRepository = AppCatalogRepository(app)
     private val mediaRepository = MediaStoreRepository(app)
@@ -71,6 +74,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val files: StateFlow<List<SharedFile>> = _service
         .flatMapLatest { it?.files ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val transfers: StateFlow<List<ActiveTransfer>> = _service
+        .flatMapLatest { it?.transfers ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val messages: StateFlow<List<TextMessage>> = _service
+        .flatMapLatest { it?.messages ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val addingFiles: StateFlow<Boolean> = _service
@@ -130,6 +141,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pendingFileShares.forEach { service.addFile(it.file, it.name, it.mimeType) }
                 pendingFileShares.clear()
             }
+            if (pendingText.isNotEmpty()) {
+                pendingText.forEach(service::sendText)
+                pendingText.clear()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -163,6 +178,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         val service = _service.value
         if (service != null) service.addFiles(uris) else pendingFiles.addAll(uris)
+    }
+
+    fun deleteFile(id: String) {
+        _service.value?.removeSharedFile(id)
+    }
+
+    fun sendText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val service = _service.value
+        if (service != null) service.sendText(trimmed) else pendingText.add(trimmed)
     }
 
     fun setAuthMode(mode: AuthMode) {

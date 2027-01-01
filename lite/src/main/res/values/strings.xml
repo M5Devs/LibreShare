@@ -16,4 +16,20 @@
     <string name="permission_needed">Wi-Fi Direct needs location or nearby-device permission.</string>
     <string name="wifi_direct_unavailable">Wi-Fi Direct is not available on this device.</string>
     <string name="share_stopped">Sharing stopped.</string>
+    <string name="no_transfers">No transfers yet</string>
+    <string name="incoming">Incoming</string>
+    <string name="outgoing">Outgoing</string>
+    <string name="transfer_status">%1$s %2$d%% · %3$s of %4$s · %5$s/s</string>
+    <string name="transfer_eta"> · %1$s left</string>
+    <string name="transfer_done">Completed %1$s</string>
+    <string name="transfer_error">Failed %1$s</string>
+    <string name="delete_file">Delete %1$s?</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="file_deleted">Deleted %1$s</string>
+    <string name="open_failed">No app can open this file.</string>
+    <string name="message_hint">Message for every device</string>
+    <string name="send">Send</string>
+    <string name="message_source_app">You</string>
+    <string name="message_source_browser">Browser</string>
 </resources>
