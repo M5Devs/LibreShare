@@ -39,12 +39,19 @@ class SharaTransferStateStore(private val rootDir: File) {
 
     constructor(context: Context) : this(File(context.filesDir, DIRECTORY_NAME))
 
+    private var lastUpdatedAt = 0L
+
+    @Synchronized
     fun save(state: SharaTransferState): SharaTransferState {
         val id = requireNotNull(safeId(state.transferId)) {
             "Invalid transfer id: ${state.transferId}"
         }
         rootDir.mkdirs()
-        val updated = state.copy(updatedAt = System.currentTimeMillis())
+        // Keep ordering deterministic when several saves happen in one millisecond.
+        val updated = state.copy(
+            updatedAt = maxOf(System.currentTimeMillis(), lastUpdatedAt + 1L, state.updatedAt + 1L),
+        )
+        lastUpdatedAt = updated.updatedAt
         val target = File(rootDir, "$id$STATE_SUFFIX")
         val temp = File(rootDir, ".$id$STATE_SUFFIX.tmp")
         val bytes = toJson(updated).toString().toByteArray(Charsets.UTF_8)
