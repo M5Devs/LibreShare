@@ -28,6 +28,7 @@ class AuthManager(
     private val sessions = linkedMapOf<String, AuthSession>()
     private val requests = linkedMapOf<String, JoinRequest>()
     private val attempts = mutableMapOf<String, PinAttempt>()
+    private val pairingTokens = linkedMapOf<String, PairingTicket>()
 
     private val _state = MutableStateFlow(buildSnapshotLocked())
     val state: StateFlow<AuthSnapshot> = _state.asStateFlow()
@@ -49,6 +50,7 @@ class AuthManager(
             sessions.clear()
             requests.clear()
             attempts.clear()
+            pairingTokens.clear()
             if (mode == AuthMode.PIN) currentPin = generateDifferentPin(currentPin)
             publishLocked()
         }
@@ -216,6 +218,56 @@ class AuthManager(
         }
     }
 
+    /**
+     * Issues a short-lived token for the QR login URL. The token can log in
+     * more than one device until it expires, while only a small number can be
+     * outstanding and all are dropped when auth state changes.
+     */
+    fun issuePairingToken(ttlMs: Long = PAIRING_TTL_MS): PairingTicket {
+        synchronized(lock) {
+            val now = clock()
+            prunePairingTokensLocked(now)
+            val token = newToken()
+            val ticket = PairingTicket(token = token, expiresAt = now + ttlMs)
+            pairingTokens[token] = ticket
+            while (pairingTokens.size > MAX_PAIRING_TOKENS) {
+                pairingTokens.remove(pairingTokens.keys.first())
+            }
+            return ticket
+        }
+    }
+
+    fun consumePairingToken(
+        token: String,
+        clientIp: String,
+        userAgent: String,
+    ): PairingResult {
+        synchronized(lock) {
+            val now = clock()
+            prunePairingTokensLocked(now)
+            val ticket = pairingTokens[token] ?: return PairingResult.Invalid
+            if (ticket.expiresAt <= now) {
+                pairingTokens.remove(token)
+                return PairingResult.Invalid
+            }
+
+            val sessionToken = newToken()
+            sessions[sessionToken] = AuthSession(
+                token = sessionToken,
+                clientLabel = "QR pairing",
+                clientIp = clientIp,
+                createdAt = now,
+                lastSeenAt = now,
+            )
+            publishLocked()
+            return PairingResult.Success(sessionToken)
+        }
+    }
+
+    fun revokePairingTokens() {
+        synchronized(lock) { pairingTokens.clear() }
+    }
+
     fun validateSession(token: String): AuthSession? {
         synchronized(lock) {
             val session = sessions[token] ?: return null
@@ -248,6 +300,7 @@ class AuthManager(
 
     private fun revokeAllLocked() {
         sessions.clear()
+        pairingTokens.clear()
         requests.entries.forEach { (id, request) ->
             if (request.status == JoinRequestStatus.APPROVED) {
                 requests[id] = request.copy(
@@ -282,6 +335,10 @@ class AuthManager(
             }
         }
         return removed
+    }
+
+    private fun prunePairingTokensLocked(now: Long) {
+        pairingTokens.entries.removeAll { it.value.expiresAt <= now }
     }
 
     private fun buildSnapshotLocked(): AuthSnapshot = AuthSnapshot(
@@ -324,6 +381,8 @@ class AuthManager(
         const val LOCKOUT_MS = LOCKOUT_SECONDS * 1000L
         const val MAX_PENDING_REQUESTS = 10
         const val APPROVAL_TTL_MS = 5 * 60 * 1000L
+        const val PAIRING_TTL_MS = 5 * 60 * 1000L
+        const val MAX_PAIRING_TOKENS = 8
         const val SESSION_IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000L
     }
 }

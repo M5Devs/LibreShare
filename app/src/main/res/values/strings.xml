@@ -16,6 +16,31 @@
     <string name="action_add_files">Add files</string>
 
     <string name="connection_title">Connection</string>
+    <string name="mode_title">Connection mode</string>
+    <string name="mode_wifi_direct">Wi-Fi Direct</string>
+    <string name="mode_lan">Same Wi-Fi (LAN)</string>
+    <string name="mode_lan_detail">Use the Wi-Fi network both devices already share. No group is created.</string>
+    <string name="status_lan_active_detail">Sharing on the local network. Open the address on any device on the same Wi-Fi.</string>
+    <string name="lan_no_address">Connect to Wi-Fi to get a local address.</string>
+    <string name="nearby_title">Nearby devices</string>
+    <string name="nearby_hint">Discover LibreShare devices advertising on this Wi-Fi network.</string>
+    <string name="nearby_empty">No nearby LibreShare devices yet.</string>
+    <string name="nearby_off">Turn on discovery to find devices on this Wi-Fi network.</string>
+    <string name="nearby_connect_failed">Could not reach %1$s. Check that both devices are on the same Wi-Fi network.</string>
+    <string name="nearby_open">Open</string>
+    <string name="connect_title">Connect to sender</string>
+    <string name="connect_hint">Scan a sender QR or type the address shown on the sharing device.</string>
+    <string name="scan_qr">Scan QR</string>
+    <string name="manual_address_label">Peer address</string>
+    <string name="manual_address_hint">192.168.1.10:8080</string>
+    <string name="connect_action">Connect</string>
+    <string name="connect_invalid">Enter a server address or a LibreShare QR code.</string>
+    <string name="connect_failed">Could not reach the sender at %1$s.</string>
+    <string name="camera_permission_denied">Camera permission is needed to scan QR codes.</string>
+    <string name="wifi_qr_title">Wi-Fi network</string>
+    <string name="wifi_qr_ssid">SSID</string>
+    <string name="wifi_qr_password">Password</string>
+    <string name="close">Close</string>
     <string name="label_network">Network (SSID)</string>
     <string name="label_passphrase">Passphrase</string>
     <string name="label_address">Address</string>
@@ -32,7 +57,7 @@
         <item quantity="other">%1$d files</item>
     </plurals>
 
-    <string name="hint_connect">Join the Wi-Fi Direct network from another device, then open the address in any browser.</string>
+    <string name="hint_connect">Join the Wi-Fi Direct network or use the same Wi-Fi, then open the address in any browser.</string>
     <string name="copied">Copied to clipboard</string>
     <string name="permission_denied">Permission denied — Wi-Fi Direct cannot start.</string>
     <string name="notification_permission_denied">Sharing will continue, but Android will not show the transfer notification.</string>
@@ -44,6 +69,13 @@
     <string name="qr_join_hint">SSID: %1$s</string>
     <string name="qr_web_title">Open web app</string>
     <string name="qr_web_hint">%1$s</string>
+    <string name="qr_pairing_title">Pairing QR (auto-login)</string>
+    <string name="qr_pairing_hint">Scanning this code logs in without typing the PIN.</string>
+    <string name="qr_pairing_auto_login">Auto-login (no PIN needed)</string>
+    <string name="qr_pairing_show">Show pairing QR</string>
+    <string name="qr_pairing_hide">Show standard QR</string>
+    <string name="qr_pairing_regenerate">Regenerate pairing code</string>
+    <string name="qr_pairing_unavailable">Start the web server to create a pairing code.</string>
 
     <string name="export_saved">Saved to Downloads/LibreShare</string>
     <string name="export_failed">Private copy kept — Downloads export failed: %1$s</string>

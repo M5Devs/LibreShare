@@ -1,6 +1,7 @@
 package com.m5devs.libreshare
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -8,6 +9,7 @@ import android.os.Bundle
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,17 +36,21 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -78,13 +84,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.m5devs.libreshare.discovery.NearbyPeer
 import com.m5devs.libreshare.media.MediaCategory
+import com.m5devs.libreshare.network.NetworkMode
+import com.m5devs.libreshare.network.PeerPinger
+import com.m5devs.libreshare.qr.QrPayload
+import com.m5devs.libreshare.qr.QrPayloadParser
 import com.m5devs.libreshare.qr.QrCodes
 import com.m5devs.libreshare.qr.WifiQr
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.ui.AppsScreen
 import com.m5devs.libreshare.ui.LibreShareTheme
 import com.m5devs.libreshare.ui.MediaScreen
+import com.m5devs.libreshare.ui.QrScannerDialog
 import com.m5devs.libreshare.ui.SecurityCard
 import com.m5devs.libreshare.ui.SharaCard
 import com.m5devs.libreshare.ui.StorageCard
@@ -150,6 +162,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestPermissionsAndStart() {
+        if (viewModel.networkMode.value == NetworkMode.LAN) {
+            viewModel.startGroup()
+            return
+        }
         val missing = SharePermissions.missing(this)
         if (missing.isEmpty()) {
             viewModel.startGroup()
@@ -275,6 +291,11 @@ private fun ShareTab(
     onMessage: (String) -> Unit,
 ) {
     val state by viewModel.wifiState.collectAsStateWithLifecycle()
+    val networkMode by viewModel.networkMode.collectAsStateWithLifecycle()
+    val lanIp by viewModel.lanIp.collectAsStateWithLifecycle()
+    val pairingToken by viewModel.pairingToken.collectAsStateWithLifecycle()
+    val discoveryEnabled by viewModel.discoveryEnabled.collectAsStateWithLifecycle()
+    val nearbyPeers by viewModel.nearbyPeers.collectAsStateWithLifecycle()
     val serverRunning by viewModel.serverRunning.collectAsStateWithLifecycle()
     val serverPort by viewModel.serverPort.collectAsStateWithLifecycle()
     val serverError by viewModel.serverError.collectAsStateWithLifecycle()
@@ -290,14 +311,76 @@ private fun ShareTab(
     val clipboard = LocalClipboardManager.current
     val copiedMessage = stringResource(R.string.copied)
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val showStorageHint = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
         !SharePermissions.hasLegacyStorage(context)
+    var scannerOpen by rememberSaveable { mutableStateOf(false) }
+    var manualAddress by rememberSaveable { mutableStateOf("") }
+    var wifiQr by remember { mutableStateOf<QrPayload.Wifi?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refreshStorage() }
 
     val copy: (String) -> Unit = { value ->
         clipboard.setText(AnnotatedString(value))
         onMessage(copiedMessage)
+    }
+    val openUrl: (String) -> Unit = { url ->
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { onMessage(context.getString(R.string.connect_failed, url)) }
+    }
+    val connectPayload: (String) -> Unit = { raw ->
+        when (val payload = QrPayloadParser.parse(raw)) {
+            null -> onMessage(context.getString(R.string.connect_invalid))
+            is QrPayload.Wifi -> wifiQr = payload
+            is QrPayload.Pairing -> scope.launch {
+                if (PeerPinger.ping(payload.url)) {
+                    openUrl(payload.url)
+                } else {
+                    onMessage(context.getString(R.string.connect_failed, payload.url))
+                }
+            }
+            is QrPayload.ServerUrl -> scope.launch {
+                if (PeerPinger.ping(payload.url)) {
+                    openUrl(payload.url)
+                } else {
+                    onMessage(context.getString(R.string.connect_failed, payload.url))
+                }
+            }
+        }
+    }
+    val connectPeer: (NearbyPeer) -> Unit = { peer ->
+        scope.launch {
+            if (PeerPinger.ping(peer.url)) {
+                openUrl(peer.url)
+            } else {
+                onMessage(context.getString(R.string.nearby_connect_failed, peer.url))
+            }
+        }
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) scannerOpen = true else onMessage(context.getString(R.string.camera_permission_denied))
+    }
+    val scanQr: () -> Unit = {
+        if (SharePermissions.hasCamera(context)) {
+            scannerOpen = true
+        } else {
+            cameraLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val isLan = networkMode == NetworkMode.LAN
+    val directState = state as? WifiDirectState.Active
+    val directActive = directState != null
+    val sharingActive = if (isLan) serverRunning else directActive
+    val url = when {
+        isLan && lanIp != null -> "http://$lanIp:$serverPort"
+        directState != null -> "http://${directState.hostIp}:$serverPort"
+        else -> null
     }
 
     Column(
@@ -306,7 +389,13 @@ private fun ShareTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        StatusCard(state)
+        ModeSelector(mode = networkMode, onModeChange = viewModel::setNetworkMode)
+        StatusCard(
+            state = state,
+            mode = networkMode,
+            serverRunning = serverRunning,
+            lanIp = lanIp,
+        )
         StorageCard(storageInfo)
         SecurityCard(
             state = authState,
@@ -333,13 +422,13 @@ private fun ShareTab(
 
         Button(
             onClick = {
-                if (state is WifiDirectState.Active) viewModel.stopEverything() else onStartSharing()
+                if (sharingActive) viewModel.stopEverything() else onStartSharing()
             },
-            enabled = state !is WifiDirectState.Starting,
+            enabled = if (isLan) true else state !is WifiDirectState.Starting,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
-            colors = if (state is WifiDirectState.Active) {
+            colors = if (sharingActive) {
                 ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
@@ -350,32 +439,48 @@ private fun ShareTab(
         ) {
             Text(
                 stringResource(
-                    if (state is WifiDirectState.Active) R.string.action_stop else R.string.action_start,
+                    if (sharingActive) R.string.action_stop else R.string.action_start,
                 ),
             )
         }
 
-        if (state is WifiDirectState.Active) {
-            val active = state as WifiDirectState.Active
-            val url = "http://${active.hostIp}:$serverPort"
+        if (url != null && (sharingActive || directActive)) {
+            val active = state as? WifiDirectState.Active
             ConnectionCard(
-                ssid = active.ssid,
-                passphrase = active.passphrase,
+                mode = networkMode,
+                ssid = active?.ssid,
+                passphrase = active?.passphrase,
                 url = url,
                 onCopy = copy,
             )
             QrCodesCard(
-                ssid = active.ssid,
-                passphrase = active.passphrase,
+                ssid = active?.ssid,
+                passphrase = active?.passphrase,
                 url = url,
+                pairingToken = pairingToken,
+                onRegenerate = viewModel::refreshPairingToken,
             )
         }
+
+        NearbyDevicesCard(
+            enabled = discoveryEnabled,
+            peers = nearbyPeers,
+            onToggle = viewModel::setDiscoveryEnabled,
+            onOpen = connectPeer,
+        )
 
         ServerCard(
             running = serverRunning,
             port = serverPort,
             error = serverError,
             onToggle = viewModel::setServerEnabled,
+        )
+
+        ConnectCard(
+            address = manualAddress,
+            onAddressChange = { manualAddress = it },
+            onScanQr = scanQr,
+            onConnect = { connectPayload(manualAddress) },
         )
 
         FilesCard(
@@ -391,6 +496,196 @@ private fun ShareTab(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+
+    wifiQr?.let { network ->
+        WifiQrDialog(
+            network = network,
+            onCopy = copy,
+            onDismiss = { wifiQr = null },
+        )
+    }
+    if (scannerOpen) {
+        QrScannerDialog(
+            onDismiss = { scannerOpen = false },
+            onScan = { result ->
+                scannerOpen = false
+                connectPayload(result)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ModeSelector(mode: NetworkMode, onModeChange: (NetworkMode) -> Unit) {
+    Card {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.mode_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Row(
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = mode == NetworkMode.WIFI_DIRECT,
+                    onClick = { onModeChange(NetworkMode.WIFI_DIRECT) },
+                    label = { Text(stringResource(R.string.mode_wifi_direct)) },
+                )
+                FilterChip(
+                    selected = mode == NetworkMode.LAN,
+                    onClick = { onModeChange(NetworkMode.LAN) },
+                    label = { Text(stringResource(R.string.mode_lan)) },
+                )
+            }
+            if (mode == NetworkMode.LAN) {
+                Text(
+                    text = stringResource(R.string.mode_lan_detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NearbyDevicesCard(
+    enabled: Boolean,
+    peers: List<NearbyPeer>,
+    onToggle: (Boolean) -> Unit,
+    onOpen: (NearbyPeer) -> Unit,
+) {
+    Card {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.nearby_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.nearby_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = enabled, onCheckedChange = onToggle)
+            }
+            when {
+                !enabled -> Text(
+                    text = stringResource(R.string.nearby_off),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                peers.isEmpty() -> Text(
+                    text = stringResource(R.string.nearby_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                else -> peers.forEach { peer ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = peer.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = peer.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        TextButton(onClick = { onOpen(peer) }) {
+                            Text(stringResource(R.string.nearby_open))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectCard(
+    address: String,
+    onAddressChange: (String) -> Unit,
+    onScanQr: () -> Unit,
+    onConnect: () -> Unit,
+) {
+    Card {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.connect_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(R.string.connect_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            OutlinedTextField(
+                value = address,
+                onValueChange = onAddressChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                label = { Text(stringResource(R.string.manual_address_label)) },
+                placeholder = { Text(stringResource(R.string.manual_address_hint)) },
+                singleLine = true,
+            )
+            Row(
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = onScanQr) {
+                    Text(stringResource(R.string.scan_qr))
+                }
+                Button(onClick = onConnect, enabled = address.isNotBlank()) {
+                    Text(stringResource(R.string.connect_action))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiQrDialog(
+    network: QrPayload.Wifi,
+    onCopy: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.wifi_qr_title)) },
+        text = {
+            Column {
+                InfoRow(stringResource(R.string.wifi_qr_ssid), network.ssid, onCopy)
+                InfoRow(
+                    stringResource(R.string.wifi_qr_password),
+                    network.passphrase.ifEmpty { "Open network" },
+                    onCopy,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onCopy(network.ssid) }) {
+                Text(stringResource(R.string.action_copy))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
+            }
+        },
+    )
 }
 
 @Composable
@@ -497,29 +792,54 @@ private fun MediaTab(
 }
 
 @Composable
-private fun StatusCard(state: WifiDirectState) {
-    val appearance = when (state) {
-        WifiDirectState.Idle -> StatusAppearance(
-            label = stringResource(R.string.status_idle),
-            detail = stringResource(R.string.status_idle_detail),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        WifiDirectState.Starting -> StatusAppearance(
-            label = stringResource(R.string.status_starting),
-            detail = stringResource(R.string.status_starting_detail),
-            color = MaterialTheme.colorScheme.secondary,
-            busy = true,
-        )
-        is WifiDirectState.Active -> StatusAppearance(
-            label = stringResource(R.string.status_active),
-            detail = stringResource(R.string.status_active_detail),
-            color = Color(0xFF34D399),
-        )
-        is WifiDirectState.Error -> StatusAppearance(
-            label = stringResource(R.string.status_error),
-            detail = state.message,
-            color = MaterialTheme.colorScheme.error,
-        )
+private fun StatusCard(
+    state: WifiDirectState,
+    mode: NetworkMode,
+    serverRunning: Boolean,
+    lanIp: String?,
+) {
+    val appearance = if (mode == NetworkMode.LAN) {
+        when {
+            serverRunning && lanIp != null -> StatusAppearance(
+                label = stringResource(R.string.status_active),
+                detail = stringResource(R.string.status_lan_active_detail),
+                color = Color(0xFF34D399),
+            )
+            serverRunning -> StatusAppearance(
+                label = stringResource(R.string.status_error),
+                detail = stringResource(R.string.lan_no_address),
+                color = MaterialTheme.colorScheme.error,
+            )
+            else -> StatusAppearance(
+                label = stringResource(R.string.status_idle),
+                detail = stringResource(R.string.mode_lan_detail),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        when (state) {
+            WifiDirectState.Idle -> StatusAppearance(
+                label = stringResource(R.string.status_idle),
+                detail = stringResource(R.string.status_idle_detail),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            WifiDirectState.Starting -> StatusAppearance(
+                label = stringResource(R.string.status_starting),
+                detail = stringResource(R.string.status_starting_detail),
+                color = MaterialTheme.colorScheme.secondary,
+                busy = true,
+            )
+            is WifiDirectState.Active -> StatusAppearance(
+                label = stringResource(R.string.status_active),
+                detail = stringResource(R.string.status_active_detail),
+                color = Color(0xFF34D399),
+            )
+            is WifiDirectState.Error -> StatusAppearance(
+                label = stringResource(R.string.status_error),
+                detail = state.message,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 
     Card(
@@ -561,8 +881,9 @@ private fun StatusCard(state: WifiDirectState) {
 
 @Composable
 private fun ConnectionCard(
-    ssid: String,
-    passphrase: String,
+    mode: NetworkMode,
+    ssid: String?,
+    passphrase: String?,
     url: String,
     onCopy: (String) -> Unit,
 ) {
@@ -572,19 +893,35 @@ private fun ConnectionCard(
                 text = stringResource(R.string.connection_title),
                 style = MaterialTheme.typography.titleMedium,
             )
-            InfoRow(stringResource(R.string.label_network), ssid, onCopy)
-            InfoRow(
-                label = stringResource(R.string.label_passphrase),
-                value = passphrase.ifEmpty { "Open network" },
-                onCopy = onCopy,
-            )
+            if (mode == NetworkMode.LAN) {
+                Text(
+                    text = stringResource(R.string.mode_lan_detail),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            } else {
+                InfoRow(stringResource(R.string.label_network), ssid.orEmpty(), onCopy)
+                InfoRow(
+                    label = stringResource(R.string.label_passphrase),
+                    value = passphrase.orEmpty().ifEmpty { "Open network" },
+                    onCopy = onCopy,
+                )
+            }
             InfoRow(stringResource(R.string.label_address), url, onCopy)
         }
     }
 }
 
 @Composable
-private fun QrCodesCard(ssid: String, passphrase: String, url: String) {
+private fun QrCodesCard(
+    ssid: String?,
+    passphrase: String?,
+    url: String,
+    pairingToken: String?,
+    onRegenerate: () -> Unit,
+) {
+    var showPairing by rememberSaveable { mutableStateOf(false) }
     Card {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
@@ -598,19 +935,68 @@ private fun QrCodesCard(ssid: String, passphrase: String, url: String) {
                 modifier = Modifier.padding(top = 4.dp),
             )
             Spacer(Modifier.height(16.dp))
-            QrCodeRow(
-                title = stringResource(R.string.qr_join_title),
-                subtitle = stringResource(R.string.qr_join_hint, ssid),
-                content = WifiQr.payload(ssid, passphrase),
-                contentDescription = stringResource(R.string.qr_join_title),
-            )
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            if (ssid != null) {
+                QrCodeRow(
+                    title = stringResource(R.string.qr_join_title),
+                    subtitle = stringResource(R.string.qr_join_hint, ssid),
+                    content = WifiQr.payload(ssid, passphrase.orEmpty()),
+                    contentDescription = stringResource(R.string.qr_join_title),
+                )
+                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            }
             QrCodeRow(
                 title = stringResource(R.string.qr_web_title),
                 subtitle = stringResource(R.string.qr_web_hint, url),
                 content = url,
                 contentDescription = stringResource(R.string.qr_web_title),
             )
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.qr_pairing_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(R.string.qr_pairing_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { showPairing = !showPairing }) {
+                    Text(
+                        stringResource(
+                            if (showPairing) R.string.qr_pairing_hide else R.string.qr_pairing_show,
+                        ),
+                    )
+                }
+            }
+            if (showPairing) {
+                when {
+                    pairingToken == null -> {
+                        Text(
+                            text = stringResource(R.string.qr_pairing_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                        TextButton(onClick = onRegenerate) {
+                            Text(stringResource(R.string.qr_pairing_regenerate))
+                        }
+                    }
+                    else -> {
+                        QrCodeRow(
+                            title = stringResource(R.string.qr_pairing_auto_login),
+                            subtitle = stringResource(R.string.qr_pairing_hint),
+                            content = "${url.trimEnd('/')}/?t=$pairingToken",
+                            contentDescription = stringResource(R.string.qr_pairing_title),
+                        )
+                        TextButton(onClick = onRegenerate) {
+                            Text(stringResource(R.string.qr_pairing_regenerate))
+                        }
+                    }
+                }
+            }
         }
     }
 }

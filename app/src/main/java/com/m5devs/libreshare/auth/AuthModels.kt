@@ -67,3 +67,13 @@ sealed interface ApprovalPollResult {
     data class Approved(val token: String) : ApprovalPollResult
     data object Rejected : ApprovalPollResult
 }
+
+data class PairingTicket(
+    val token: String,
+    val expiresAt: Long,
+)
+
+sealed interface PairingResult {
+    data class Success(val sessionToken: String) : PairingResult
+    data object Invalid : PairingResult
+}

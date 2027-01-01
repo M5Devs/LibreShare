@@ -33,6 +33,9 @@ object SharePermissions {
 
     fun hasWifi(context: Context): Boolean = wifi().all { isGranted(context, it) }
 
+    fun hasCamera(context: Context): Boolean =
+        isGranted(context, Manifest.permission.CAMERA)
+
     fun hasNotifications(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             isGranted(context, Manifest.permission.POST_NOTIFICATIONS)

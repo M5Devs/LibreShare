@@ -13,8 +13,11 @@ import com.m5devs.libreshare.apps.AppCatalogRepository
 import com.m5devs.libreshare.apps.AppEntry
 import com.m5devs.libreshare.apps.AppNaming
 import com.m5devs.libreshare.auth.AuthMode
+import com.m5devs.libreshare.discovery.NearbyPeer
 import com.m5devs.libreshare.auth.AuthSnapshot
 import com.m5devs.libreshare.media.MediaCategory
+import com.m5devs.libreshare.network.NetworkMode
+import com.m5devs.libreshare.network.NetworkModeStore
 import com.m5devs.libreshare.media.MediaItem
 import com.m5devs.libreshare.media.MediaStoreRepository
 import com.m5devs.libreshare.shara.SharaPreset
@@ -53,8 +56,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val storageProvider = StorageInfoProvider(app)
     private val appRepository = AppCatalogRepository(app)
     private val mediaRepository = MediaStoreRepository(app)
+    private val networkModeStore = NetworkModeStore(app)
+    private val _networkModeFallback = MutableStateFlow(networkModeStore.mode)
 
     private data class PendingFileShare(val file: File, val name: String, val mimeType: String)
+
+    val networkMode: StateFlow<NetworkMode> = _service
+        .flatMapLatest { it?.networkMode ?: _networkModeFallback }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, networkModeStore.mode)
+
+    val lanIp: StateFlow<String?> = _service
+        .flatMapLatest { it?.lanIp ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val pairingToken: StateFlow<String?> = _service
+        .flatMapLatest { it?.pairingToken ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val discoveryEnabled: StateFlow<Boolean> = _service
+        .flatMapLatest { it?.discoveryEnabled ?: flowOf(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val nearbyPeers: StateFlow<List<NearbyPeer>> = _service
+        .flatMapLatest { it?.nearbyPeers ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val wifiState: StateFlow<WifiDirectState> = _service
         .flatMapLatest { it?.wifiState ?: flowOf(WifiDirectState.Idle) }
@@ -167,6 +192,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startGroup() = ShareForegroundService.startGroup(app)
 
     fun stopGroup() = ShareForegroundService.stopGroup(app)
+
+    fun setNetworkMode(mode: NetworkMode) {
+        networkModeStore.mode = mode
+        _networkModeFallback.value = mode
+        _service.value?.setNetworkMode(mode)
+    }
+
+    fun setDiscoveryEnabled(enabled: Boolean) {
+        _service.value?.setDiscoveryEnabled(enabled)
+    }
+
+    fun refreshPairingToken() {
+        _service.value?.refreshPairingToken()
+    }
 
     fun stopEverything() = ShareForegroundService.stopAll(app)
 

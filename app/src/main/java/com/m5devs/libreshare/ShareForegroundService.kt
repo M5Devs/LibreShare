@@ -22,6 +22,11 @@ import com.m5devs.libreshare.auth.AuthManager
 import com.m5devs.libreshare.auth.AuthMode
 import com.m5devs.libreshare.auth.AuthSnapshot
 import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
+import com.m5devs.libreshare.discovery.NearbyPeer
+import com.m5devs.libreshare.discovery.NsdPeerManager
+import com.m5devs.libreshare.network.LanNetworkInfo
+import com.m5devs.libreshare.network.NetworkMode
+import com.m5devs.libreshare.network.NetworkModeStore
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.server.SharedFileStore
@@ -64,6 +69,23 @@ class ShareForegroundService : Service() {
     private lateinit var auth: AuthManager
     private lateinit var sharaSettings: SharaSettings
     private lateinit var transferTracker: TransferTracker
+    private lateinit var nsd: NsdPeerManager
+    private lateinit var networkModeStore: NetworkModeStore
+
+    private val _networkMode = MutableStateFlow(NetworkMode.WIFI_DIRECT)
+    val networkMode: StateFlow<NetworkMode> = _networkMode.asStateFlow()
+
+    private val _lanIp = MutableStateFlow<String?>(null)
+    val lanIp: StateFlow<String?> = _lanIp.asStateFlow()
+
+    private val _pairingToken = MutableStateFlow<String?>(null)
+    val pairingToken: StateFlow<String?> = _pairingToken.asStateFlow()
+
+    private val _discoveryEnabled = MutableStateFlow(false)
+    val discoveryEnabled: StateFlow<Boolean> = _discoveryEnabled.asStateFlow()
+
+    val nearbyPeers: StateFlow<List<NearbyPeer>>
+        get() = nsd.nearbyPeers
 
     val authState: StateFlow<AuthSnapshot>
         get() = auth.state
@@ -127,6 +149,9 @@ class ShareForegroundService : Service() {
             transferTracker = transferTracker,
         )
         wifi = WifiDirectManager(applicationContext)
+        networkModeStore = NetworkModeStore(applicationContext)
+        _networkMode.value = networkModeStore.mode
+        nsd = NsdPeerManager(applicationContext)
         createNotificationChannel()
         scope.launch {
             wifi.state.collect { state -> onWifiState(state) }
@@ -145,9 +170,11 @@ class ShareForegroundService : Service() {
             ACTION_START_GROUP -> {
                 serverDisabledByUser = false
                 ensureForeground()
-                wifi.startGroup()
+                if (_networkMode.value == NetworkMode.LAN) startServer() else wifi.startGroup()
             }
-            ACTION_STOP_GROUP -> wifi.stopGroup()
+            ACTION_STOP_GROUP -> {
+                if (_networkMode.value == NetworkMode.LAN) stopServer() else wifi.stopGroup()
+            }
             ACTION_START_SERVER -> {
                 serverManuallyStarted = true
                 serverDisabledByUser = false
@@ -162,6 +189,45 @@ class ShareForegroundService : Service() {
             ACTION_STOP_ALL -> stopEverything()
         }
         return START_NOT_STICKY
+    }
+
+    fun setNetworkMode(mode: NetworkMode) {
+        if (_networkMode.value == mode) return
+        val wasSharing = _serverRunning.value ||
+            wifi.state.value is WifiDirectState.Active ||
+            wifi.state.value is WifiDirectState.Starting
+        networkModeStore.mode = mode
+        _networkMode.value = mode
+        if (mode == NetworkMode.LAN) {
+            wifi.stopGroup()
+            if (wasSharing) {
+                serverDisabledByUser = false
+                ensureForeground()
+                startServer()
+            } else {
+                refreshLanAddress()
+            }
+        } else {
+            if (_serverRunning.value) stopServerInternal()
+            _lanIp.value = null
+        }
+        updateLocks()
+        updateForeground()
+    }
+
+    fun setDiscoveryEnabled(enabled: Boolean) {
+        _discoveryEnabled.value = enabled
+        if (enabled && _serverRunning.value) nsd.startDiscovery() else nsd.stopDiscovery()
+        updateLocks()
+        if (foregroundStarted) ensureForeground()
+    }
+
+    fun refreshPairingToken() {
+        if (!_serverRunning.value) {
+            _pairingToken.value = null
+            return
+        }
+        _pairingToken.value = auth.issuePairingToken().token
     }
 
     fun addFiles(uris: List<Uri>) {
@@ -206,11 +272,13 @@ class ShareForegroundService : Service() {
 
     fun setAuthMode(mode: AuthMode) {
         auth.setMode(mode)
+        refreshPairingToken()
         if (foregroundStarted) ensureForeground()
     }
 
     fun regeneratePin() {
         auth.regeneratePin()
+        refreshPairingToken()
         if (foregroundStarted) ensureForeground()
     }
 
@@ -231,6 +299,7 @@ class ShareForegroundService : Service() {
 
     fun revokeAllSessions() {
         auth.revokeAll()
+        refreshPairingToken()
         if (foregroundStarted) ensureForeground()
     }
 
@@ -265,6 +334,11 @@ class ShareForegroundService : Service() {
     }
 
     private fun onWifiState(state: WifiDirectState) {
+        if (_networkMode.value == NetworkMode.LAN) {
+            refreshLanAddress()
+            updateForeground()
+            return
+        }
         when (state) {
             is WifiDirectState.Active -> {
                 if (!serverDisabledByUser) startServer()
@@ -283,6 +357,7 @@ class ShareForegroundService : Service() {
         if (server.isRunning) {
             _serverRunning.value = true
             _serverPort.value = server.port
+            onServerStarted()
             updateLocks()
             updateForeground()
             return
@@ -291,10 +366,12 @@ class ShareForegroundService : Service() {
         if (server.start()) {
             _serverRunning.value = true
             _serverPort.value = server.port
+            onServerStarted()
             updateLocks()
         } else {
             _serverRunning.value = false
             _serverError.value = getString(R.string.server_port_in_use, LocalWebServer.DEFAULT_PORT)
+            _lanIp.value = null
         }
         updateForeground()
     }
@@ -307,11 +384,33 @@ class ShareForegroundService : Service() {
     private fun stopServerInternal() {
         server.stop()
         _serverRunning.value = false
+        nsd.stopAdvertising()
+        nsd.stopDiscovery()
+        auth.revokePairingTokens()
+        _pairingToken.value = null
+        _lanIp.value = null
         updateLocks()
     }
 
+    private fun onServerStarted() {
+        refreshLanAddress()
+        nsd.startAdvertising(deviceName(), _serverPort.value)
+        if (_discoveryEnabled.value) nsd.startDiscovery()
+        if (_pairingToken.value == null) refreshPairingToken()
+    }
+
+    private fun refreshLanAddress() {
+        _lanIp.value = if (_networkMode.value == NetworkMode.LAN) {
+            LanNetworkInfo.current()?.ip
+        } else {
+            null
+        }
+    }
+
     private fun updateLocks() {
-        val active = _serverRunning.value || wifi.state.value is WifiDirectState.Active
+        val active = _serverRunning.value ||
+            _discoveryEnabled.value ||
+            wifi.state.value is WifiDirectState.Active
         if (active) acquireLocks() else releaseLocks()
     }
 
@@ -380,13 +479,19 @@ class ShareForegroundService : Service() {
 
     private fun buildNotification(): Notification {
         val state = wifi.state.value
-        val url = when (state) {
-            is WifiDirectState.Active -> "http://${state.hostIp}:${_serverPort.value}"
+        val url = when {
+            _networkMode.value == NetworkMode.LAN && _lanIp.value != null ->
+                "http://${_lanIp.value}:${_serverPort.value}"
+            state is WifiDirectState.Active -> "http://${state.hostIp}:${_serverPort.value}"
             else -> "http://localhost:${_serverPort.value}"
         }
         val title: String
         val text: String
         when {
+            _networkMode.value == NetworkMode.LAN && _serverRunning.value -> {
+                title = getString(R.string.notification_title_server)
+                text = getString(R.string.notification_text_server, url)
+            }
             state is WifiDirectState.Active && _serverRunning.value -> {
                 title = getString(R.string.notification_title_sharing)
                 text = getString(R.string.notification_text_sharing, state.ssid, url)
@@ -466,6 +571,7 @@ class ShareForegroundService : Service() {
         serverDisabledByUser = false
         wifi.stopGroup()
         stopServerInternal()
+        _discoveryEnabled.value = false
         releaseLocks()
         if (foregroundStarted) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -497,6 +603,7 @@ class ShareForegroundService : Service() {
             foregroundStarted = false
         }
         runCatching { wifi.release() }
+        runCatching { nsd.release() }
         runCatching { server.stop() }
         releaseLocks()
         super.onDestroy()

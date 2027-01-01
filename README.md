@@ -1,9 +1,10 @@
 # LibreShare
 
 LibreShare shares files between devices on a local network with no internet
-connection. The phone creates a **Wi-Fi Direct** group and serves a small web
-app from an embedded HTTP server, so Android, iOS, Windows and Linux devices can
-join the network and transfer files in a browser.
+connection. The phone creates a **Wi-Fi Direct** group (or uses the Wi-Fi
+network both devices already share) and serves a small web app from an embedded
+HTTP server, so Android, iOS, Windows and Linux devices can join and transfer
+files in a browser.
 
 The project ships two native Android front ends that share the same browser UI,
 API and transfer protocol:
@@ -13,16 +14,17 @@ API and transfer protocol:
 | **LibreShare** (`:app`) | Kotlin, Jetpack Compose + Material 3 | Android 7.0 (API 24) | Uses the portable `shara-core` C++ engine through JNI. |
 | **LibreShare Lite** (`:lite`) | Pure Java, classic XML Views | Android 4.0 (API 14) | No Kotlin, Compose, AndroidX or NDK; tiny APK for old devices. |
 
-Both apps create a Wi-Fi Direct group with `WifiP2pManager.createGroup()` and
-serve the shared `app/src/main/assets/web/` UI from an embedded HTTP server.
-The previous Flutter/Dart implementation was removed in favour of the platform
-APIs.
+Both apps can create a Wi-Fi Direct group with `WifiP2pManager.createGroup()`
+and serve the shared `app/src/main/assets/web/` UI from an embedded HTTP server.
+The main app also has a **Same Wi-Fi (LAN)** mode that skips group creation and
+uses its current LAN address. The previous Flutter/Dart implementation was
+removed in favour of the platform APIs.
 
 ## Requirements
 
 - Android 7.0 (API 24) or newer for **LibreShare**
 - Android 4.0 (API 14) or newer for **LibreShare Lite**
-- Wi-Fi Direct support on the host phone
+- Wi-Fi Direct support on the host phone, or a shared Wi-Fi network for LAN mode
 - JDK 17, Android SDK 35, NDK `27.0.12077973` and CMake `3.22.1` to build the
   main app
 - Only JDK 17 and Android SDK 35 for `LibreShare Lite`; it deliberately does not
@@ -31,8 +33,9 @@ APIs.
 
 On Android 13+ allow notifications so the ongoing transfer notification and its
 **Stop** action stay visible. On Android 7–9 grant storage permission if you want
-completed uploads copied to `Downloads/LibreShare`. Media access is requested
-lazily from the **Media** tab and never blocks Wi-Fi Direct sharing.
+completed uploads copied to `Downloads/LibreShare`. Camera access is requested
+only when the QR scanner opens. Media access is requested lazily from the
+**Media** tab and never blocks sharing.
 
 ## Build
 
@@ -84,28 +87,35 @@ Release builds are not signed in CI; add a signing config before publishing.
 
 ## How it works
 
-1. Tap **Start sharing**. The app requests the permission needed by the running
-   Android version (`ACCESS_FINE_LOCATION` on Android 7–12,
-   `NEARBY_WIFI_DEVICES` on Android 13+) and creates a Wi-Fi Direct group with
-   `WifiP2pManager.createGroup()`, making the phone the group owner.
-2. The group SSID, passphrase and host address (usually `192.168.49.1`) appear
-   in the app. Copy them with the copy buttons, or scan one of the two QR codes:
-   one joins the Wi-Fi network, the other opens the web app.
-3. Join that Wi-Fi network from another device and open
-   `http://192.168.49.1:8080` in a browser.
-4. Enter the 6-digit PIN shown in the app, or request host approval if the
-   **Approval** mode is selected. Lite supports the PIN/Open toggle only and
-   reports approval as disabled. The browser then receives an HttpOnly session
-   cookie and can use the file API.
-5. The embedded server serves the bundled web UI from
+1. Choose **Wi-Fi Direct** or **Same Wi-Fi (LAN)**, then tap **Start sharing**.
+   Wi-Fi Direct requests the permission needed by the running Android version
+   (`ACCESS_FINE_LOCATION` on Android 7–12, `NEARBY_WIFI_DEVICES` on Android 13+)
+   and calls `WifiP2pManager.createGroup()`, making the phone the group owner.
+   LAN mode requests no Wi-Fi Direct permission and binds the server to the
+   current Wi-Fi address.
+2. For Wi-Fi Direct, the group SSID, passphrase and host address (usually
+   `192.168.49.1`) appear in the app. Scan the join QR from another device, or
+   copy the details. LAN mode shows the phone's current LAN address instead.
+3. Open the web address in a browser (`http://192.168.49.1:8080` for a typical
+   group). The web app QR opens it directly. The optional pairing QR logs the
+   browser in with a short-lived token and no PIN entry.
+4. Otherwise enter the 6-digit PIN, or request host approval if the **Approval**
+   mode is selected. Lite supports the PIN/Open toggle only and reports approval
+   as disabled. The browser then receives an HttpOnly session cookie.
+5. The **Connect to sender** card scans a LibreShare QR with CameraX and ZXing,
+   accepts a manual `host:port` address, pings `/api/ping`, and opens the peer in
+   the browser. **Nearby devices** uses Android NSD (mDNS) to list peers on the
+   same Wi-Fi network.
+6. The embedded server serves the bundled web UI from
    `app/src/main/assets/web/` and exposes the JSON API it uses.
-6. `ShareForegroundService` keeps the group and server alive while the screen is
+7. `ShareForegroundService` keeps the group and server alive while the screen is
    off or the app is in the background, holding a partial wake lock and a
    high-performance Wi-Fi lock only while sharing. Its notification shows the
    SSID/URL, pending approval count and a **Stop** action.
 
-The local web server starts and stops with the Wi-Fi Direct group. It can also
-be toggled independently from the server switch.
+The local web server starts and stops with the group in Wi-Fi Direct mode. LAN
+mode starts it directly. It can also be toggled independently from the server
+switch.
 
 ### Shara transfer engine
 
@@ -192,7 +202,10 @@ Session tokens are 32 random bytes encoded as URL-safe Base64. They are accepted
 as an `HttpOnly; SameSite=Lax` cookie or as `Authorization: Bearer <token>`.
 Active sessions show their client label and IP, with individual disconnect and
 **Disconnect all** actions. After five failed PIN attempts from one IP, that IP
-is locked out for 60 seconds and receives `429 Too Many Requests`.
+is locked out for 60 seconds and receives `429 Too Many Requests`. The optional
+pairing QR carries a separate short-lived token (5 minutes, bounded count) that
+is revoked by PIN regeneration, auth-mode changes, **Disconnect all**, or server
+stop.
 
 ### HTTP API
 
@@ -203,6 +216,7 @@ storage endpoints require a session unless **Open** mode is selected.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/`, `/manifest.json` | Web UI and PWA manifest |
+| `GET` | `/?t={token}` | Pairing QR login; sets a session cookie and redirects to `/` |
 | `GET` | `/api/ping` | Host name/health check (public) |
 | `POST` | `/api/auth/pin` | Validate PIN and set session cookie |
 | `POST` | `/api/auth/request-approval` | Request host approval |
@@ -248,10 +262,12 @@ app/src/main/
 │   ├── media/                    MediaStore images/videos/audio repository
 │   ├── storage/                  StatFs snapshot + byte formatting
 │   ├── export/                   MediaStore/public Downloads export + naming
-│   ├── qr/                       Wi-Fi QR payload and ZXing bitmap generation
+│   ├── qr/                       QR payload parser, Wi-Fi payload, ZXing bitmaps
+│   ├── network/                  Network mode, LAN address helper, peer ping
+│   ├── discovery/                NsdPeerManager (mDNS advertising/discovery)
 │   ├── server/                   LocalWebServer + resumable SharedFileStore
 │   ├── wifi/                     WifiDirectManager (WifiP2pManager + StateFlow)
-│   └── ui/                       Material 3 theme and tab screens
+│   └── ui/                       Material 3 theme, tab screens, QR scanner
 └── AndroidManifest.xml           Wi-Fi Direct, service and storage permissions
 
 lite/src/main/

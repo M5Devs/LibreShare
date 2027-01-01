@@ -8,6 +8,7 @@ import com.m5devs.libreshare.BuildConfig
 import com.m5devs.libreshare.auth.ApprovalPollResult
 import com.m5devs.libreshare.auth.ApprovalRequestResult
 import com.m5devs.libreshare.auth.AuthManager
+import com.m5devs.libreshare.auth.PairingResult
 import com.m5devs.libreshare.auth.PinResult
 import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
 import com.m5devs.libreshare.shara.SharaNative
@@ -163,6 +164,13 @@ class LocalWebServer(
 
     private fun route(request: Request, exchange: Exchange) {
         val path = request.path
+        if ((request.method == "GET" || request.method == "HEAD") &&
+            (path == "/" || path == "/index.html") &&
+            !request.query["t"].isNullOrEmpty()
+        ) {
+            handlePairingLogin(request, exchange)
+            return
+        }
         if (requiresAuthentication(path) && !auth.isOpen) {
             val token = extractSessionToken(request)
             if (token == null || auth.validateSession(token) == null) {
@@ -280,6 +288,38 @@ class LocalWebServer(
 
             else -> sendJson(exchange, 405, JSONObject().put("error", "Method not allowed"))
         }
+    }
+
+    private fun handlePairingLogin(request: Request, exchange: Exchange) {
+        val token = request.query["t"].orEmpty()
+        when (val result = auth.consumePairingToken(
+            token = token,
+            clientIp = request.remoteAddress,
+            userAgent = request.header("user-agent").orEmpty(),
+        )) {
+            is PairingResult.Success -> sendRedirect(
+                exchange,
+                location = "/",
+                extraHeaders = mapOf("Set-Cookie" to sessionCookie(result.sessionToken)),
+            )
+            PairingResult.Invalid -> sendRedirect(exchange, location = "/")
+        }
+    }
+
+    private fun sendRedirect(
+        exchange: Exchange,
+        location: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ) {
+        val headers = linkedMapOf(
+            "Location" to location,
+            "Content-Length" to "0",
+            "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff",
+        )
+        headers.putAll(extraHeaders)
+        writeHead(exchange, 302, headers)
+        exchange.responded = true
     }
 
     private fun handlePinAuthentication(request: Request, exchange: Exchange) {

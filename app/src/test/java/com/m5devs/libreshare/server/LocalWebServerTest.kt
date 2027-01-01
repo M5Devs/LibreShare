@@ -11,6 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,6 +69,33 @@ class LocalWebServerTest {
         assertEquals(401, call("/api/text").code)
         assertEquals(200, call("/").code)
         assertEquals(200, call("/api/ping").code)
+    }
+
+
+    @Test
+    fun pairingTokenRedirectsAndAuthenticatesSession() {
+        val pinAuth = AuthManager(InMemoryAuthSettings(AuthMode.PIN))
+        startServer(pinAuth)
+        val ticket = pinAuth.issuePairingToken()
+
+        val response = call("/?t=${ticket.token}")
+        assertEquals(302, response.code)
+        assertEquals("/", response.location)
+        val cookie = response.setCookie?.substringBefore(';')
+        assertTrue(cookie != null)
+
+        assertEquals(200, call("/api/files", headers = mapOf("Cookie" to cookie!!)).code)
+    }
+
+    @Test
+    fun invalidPairingTokenRedirectsWithoutSession() {
+        startServer(AuthManager(InMemoryAuthSettings(AuthMode.PIN)))
+
+        val response = call("/?t=not-a-token")
+        assertEquals(302, response.code)
+        assertEquals("/", response.location)
+        assertNull(response.setCookie)
+        assertEquals(401, call("/api/files").code)
     }
 
     @Test
@@ -503,6 +531,7 @@ class LocalWebServerTest {
         val setCookie: String?,
         val chunkCrc: String?,
         val etag: String?,
+        val location: String?,
     )
 
     private fun call(
@@ -512,6 +541,7 @@ class LocalWebServerTest {
         headers: Map<String, String> = emptyMap(),
     ): Response {
         val connection = URL("http://127.0.0.1:${server.port}$path").openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.requestMethod = method
         connection.connectTimeout = 5_000
         connection.readTimeout = 5_000
@@ -532,6 +562,7 @@ class LocalWebServerTest {
             setCookie = connection.getHeaderField("Set-Cookie"),
             chunkCrc = connection.getHeaderField("X-Chunk-CRC32"),
             etag = connection.getHeaderField("ETag"),
+            location = connection.getHeaderField("Location"),
         )
         connection.disconnect()
         return response

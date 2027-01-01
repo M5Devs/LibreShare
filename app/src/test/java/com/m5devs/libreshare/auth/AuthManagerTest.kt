@@ -150,5 +150,63 @@ class AuthManagerTest {
         assertEquals(PinResult.Disabled, auth.validatePin(auth.pin, "10.0.0.10"))
     }
 
+
+    @Test
+    fun pairingTokenCreatesSessionAndExpires() {
+        val ticket = auth.issuePairingToken(ttlMs = 60_000L)
+        assertTrue(ticket.token.matches(Regex("[A-Za-z0-9_-]{43}")))
+
+        val result = auth.consumePairingToken(ticket.token, "10.0.0.11", "TestBrowser")
+        assertTrue(result is PairingResult.Success)
+        assertNotNull(auth.validateSession((result as PairingResult.Success).sessionToken))
+
+        now += 61_000L
+        assertEquals(
+            PairingResult.Invalid,
+            auth.consumePairingToken(ticket.token, "10.0.0.12", "TestBrowser"),
+        )
+    }
+
+    @Test
+    fun pairingTokenIsInvalidatedByPinRegenerationAndModeChange() {
+        val afterPin = auth.issuePairingToken()
+        auth.regeneratePin()
+        assertEquals(
+            PairingResult.Invalid,
+            auth.consumePairingToken(afterPin.token, "10.0.0.13", "UA"),
+        )
+
+        val afterMode = auth.issuePairingToken()
+        auth.setMode(AuthMode.APPROVAL)
+        assertEquals(
+            PairingResult.Invalid,
+            auth.consumePairingToken(afterMode.token, "10.0.0.14", "UA"),
+        )
+    }
+
+    @Test
+    fun pairingTokenIsInvalidatedByRevoke() {
+        val ticket = auth.issuePairingToken()
+        auth.revokePairingTokens()
+
+        assertEquals(
+            PairingResult.Invalid,
+            auth.consumePairingToken(ticket.token, "10.0.0.15", "UA"),
+        )
+    }
+
+    @Test
+    fun pairingTokenCountIsBounded() {
+        val tickets = (1..10).map { auth.issuePairingToken() }
+
+        assertEquals(
+            PairingResult.Invalid,
+            auth.consumePairingToken(tickets.first().token, "10.0.0.16", "UA"),
+        )
+        assertTrue(
+            auth.consumePairingToken(tickets.last().token, "10.0.0.17", "UA") is PairingResult.Success,
+        )
+    }
+
     private fun wrongPin(): String = if (auth.pin == "000000") "000001" else "000000"
 }
