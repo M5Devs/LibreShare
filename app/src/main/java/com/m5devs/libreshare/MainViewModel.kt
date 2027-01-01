@@ -17,6 +17,10 @@ import com.m5devs.libreshare.auth.AuthSnapshot
 import com.m5devs.libreshare.media.MediaCategory
 import com.m5devs.libreshare.media.MediaItem
 import com.m5devs.libreshare.media.MediaStoreRepository
+import com.m5devs.libreshare.shara.SharaPreset
+import com.m5devs.libreshare.shara.SharaSelfTestResult
+import com.m5devs.libreshare.shara.SharaSettings
+import com.m5devs.libreshare.shara.SharaUiState
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.storage.StorageInfo
@@ -76,6 +80,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val authState: StateFlow<AuthSnapshot> = _service
         .flatMapLatest { it?.authState ?: flowOf(AuthSnapshot.empty()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSnapshot.empty())
+
+    private val sharaSettings = SharaSettings(application)
+    private val _sharaUiState = MutableStateFlow(loadSharaUiState())
+    val sharaUiState: StateFlow<SharaUiState> = _sharaUiState.asStateFlow()
+
+    val sharaSelfTestRunning: StateFlow<Boolean> = _service
+        .flatMapLatest { it?.sharaSelfTestRunning ?: flowOf(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val sharaSelfTestResult: StateFlow<SharaSelfTestResult?> = _service
+        .flatMapLatest { it?.sharaSelfTestResult ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val sharaSelfTestError: StateFlow<String?> = _service
+        .flatMapLatest { it?.sharaSelfTestError ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _storageInfo = MutableStateFlow(StorageInfo(totalBytes = 0L, availableBytes = 0L))
     val storageInfo: StateFlow<StorageInfo> = _storageInfo.asStateFlow()
@@ -167,6 +187,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun revokeAllSessions() {
         _service.value?.revokeAllSessions()
+    }
+
+    fun setSharaPreset(preset: SharaPreset) {
+        sharaSettings.preset = preset
+        refreshSharaUiState()
+    }
+
+    fun setSharaConcurrency(value: Int) {
+        sharaSettings.customConcurrency = value
+        refreshSharaUiState()
+    }
+
+    fun setSharaChunkBytes(value: Long) {
+        sharaSettings.customChunkSizeBytes = value
+        refreshSharaUiState()
+    }
+
+    fun setSharaVerifyChecksums(value: Boolean) {
+        sharaSettings.verifyChecksums = value
+        refreshSharaUiState()
+    }
+
+    fun runSharaSelfTest() {
+        _service.value?.runSharaSelfTest()
+    }
+
+    fun clearSharaSelfTest() {
+        _service.value?.clearSharaSelfTest()
+    }
+
+    private fun refreshSharaUiState() {
+        _sharaUiState.value = loadSharaUiState()
+    }
+
+    private fun loadSharaUiState(): SharaUiState {
+        val resolved = runCatching { sharaSettings.resolvedConfig() }
+        return SharaUiState(
+            deviceProfile = sharaSettings.deviceProfile,
+            preset = sharaSettings.preset,
+            customConcurrency = sharaSettings.customConcurrency,
+            customChunkBytes = sharaSettings.customChunkSizeBytes,
+            customBufferBytes = sharaSettings.customBufferSizeBytes,
+            verifyChecksums = sharaSettings.verifyChecksums,
+            resolved = resolved.getOrNull(),
+            error = resolved.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
+        )
     }
 
     fun refreshStorage() {

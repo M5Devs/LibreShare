@@ -25,6 +25,9 @@ import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
 import com.m5devs.libreshare.server.LocalWebServer
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.server.SharedFileStore
+import com.m5devs.libreshare.shara.SharaSelfTestResult
+import com.m5devs.libreshare.shara.SharaSelfTestRunner
+import com.m5devs.libreshare.shara.SharaSettings
 import com.m5devs.libreshare.wifi.WifiDirectManager
 import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +58,7 @@ class ShareForegroundService : Service() {
     private lateinit var server: LocalWebServer
     private lateinit var wifi: WifiDirectManager
     private lateinit var auth: AuthManager
+    private lateinit var sharaSettings: SharaSettings
 
     val authState: StateFlow<AuthSnapshot>
         get() = auth.state
@@ -74,6 +78,15 @@ class ShareForegroundService : Service() {
     private val _addingFiles = MutableStateFlow(false)
     val addingFiles: StateFlow<Boolean> = _addingFiles.asStateFlow()
 
+    private val _sharaSelfTestRunning = MutableStateFlow(false)
+    val sharaSelfTestRunning: StateFlow<Boolean> = _sharaSelfTestRunning.asStateFlow()
+
+    private val _sharaSelfTestResult = MutableStateFlow<SharaSelfTestResult?>(null)
+    val sharaSelfTestResult: StateFlow<SharaSelfTestResult?> = _sharaSelfTestResult.asStateFlow()
+
+    private val _sharaSelfTestError = MutableStateFlow<String?>(null)
+    val sharaSelfTestError: StateFlow<String?> = _sharaSelfTestError.asStateFlow()
+
     val wifiState: StateFlow<WifiDirectState> get() = wifi.state
 
     private var serverManuallyStarted = false
@@ -88,11 +101,13 @@ class ShareForegroundService : Service() {
         _files.value = store.list()
         store.onChange = { refreshFiles() }
         auth = AuthManager(SharedPreferencesAuthSettings(applicationContext))
+        sharaSettings = SharaSettings(applicationContext)
         server = LocalWebServer(
             applicationContext,
             store,
             hostName = { deviceName() },
             auth = auth,
+            sharaConfigProvider = { sharaSettings.serverConfig() },
         )
         wifi = WifiDirectManager(applicationContext)
         createNotificationChannel()
@@ -189,6 +204,35 @@ class ShareForegroundService : Service() {
     fun revokeAllSessions() {
         auth.revokeAll()
         if (foregroundStarted) ensureForeground()
+    }
+
+    fun runSharaSelfTest() {
+        if (_sharaSelfTestRunning.value) return
+        _sharaSelfTestRunning.value = true
+        _sharaSelfTestResult.value = null
+        _sharaSelfTestError.value = null
+        scope.launch {
+            try {
+                _sharaSelfTestResult.value = SharaSelfTestRunner(
+                    context = applicationContext,
+                    store = store,
+                    server = server,
+                    auth = auth,
+                    settings = sharaSettings,
+                ).run()
+            } catch (e: Exception) {
+                _sharaSelfTestError.value = e.message ?: e.javaClass.simpleName
+            } catch (e: LinkageError) {
+                _sharaSelfTestError.value = e.message ?: e.javaClass.simpleName
+            } finally {
+                _sharaSelfTestRunning.value = false
+            }
+        }
+    }
+
+    fun clearSharaSelfTest() {
+        _sharaSelfTestResult.value = null
+        _sharaSelfTestError.value = null
     }
 
     private fun onWifiState(state: WifiDirectState) {

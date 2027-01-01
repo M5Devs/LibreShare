@@ -26,14 +26,22 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install SDK platform and build tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install SDK platform, build tools, CMake and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+            "cmake;3.22.1" "ndk;27.0.12077973"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
+
+      - name: Build and test portable Shara core
+        run: |
+          cmake -S shara-core -B shara-core/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build shara-core/build
+          ctest --test-dir shara-core/build --output-on-failure
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace

@@ -131,6 +131,21 @@ class SharedFileStore(private val context: Context) {
         return shared
     }
 
+    fun remove(id: String): Boolean {
+        var removed: SharedFile? = null
+        synchronized(lock) {
+            val index = files.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                removed = files.removeAt(index)
+                saveIndexLocked()
+            }
+        }
+        val shared = removed ?: return false
+        File(shared.path).delete()
+        onChange?.invoke()
+        return true
+    }
+
     fun addFromFile(source: File, displayName: String, mimeType: String): SharedFile? {
         if (!source.isFile || !source.canRead()) return null
         val safeName = sanitizeName(displayName)

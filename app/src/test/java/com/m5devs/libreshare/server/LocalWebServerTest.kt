@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.m5devs.libreshare.auth.AuthManager
 import com.m5devs.libreshare.auth.AuthMode
 import com.m5devs.libreshare.auth.InMemoryAuthSettings
+import com.m5devs.libreshare.shara.SharaServerConfig
 import com.m5devs.libreshare.storage.StorageInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +20,8 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.CRC32
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -65,6 +68,13 @@ class LocalWebServerTest {
         assertEquals(401, call("/api/text").code)
         assertEquals(200, call("/").code)
         assertEquals(200, call("/api/ping").code)
+    }
+
+    @Test
+    fun servesOfflineCrc32Helper() {
+        val response = call("/crc32.js")
+        assertEquals(200, response.code)
+        assertTrue(String(response.body, Charsets.UTF_8).contains("crc32Hex"))
     }
 
     @Test
@@ -271,6 +281,21 @@ class LocalWebServerTest {
     }
 
     @Test
+    fun rangeDownloadIncludesChunkCrcWhenVerificationIsEnabled() {
+        startSharaServer()
+        val uploadId = initUpload("range-crc.txt", 11)
+        sendChunk(uploadId, offset = 0, total = 11, data = "hello world")
+        val id = JSONArray(String(call("/api/files").body, Charsets.UTF_8))
+            .getJSONObject(0)
+            .getString("id")
+
+        val response = call("/api/download/$id", headers = mapOf("Range" to "bytes=6-10"))
+        assertEquals(206, response.code)
+        assertEquals(crc32Hex("world".toByteArray()), response.chunkCrc)
+        assertTrue(response.etag != null && response.etag!!.isNotBlank())
+    }
+
+    @Test
     fun streamsAllFilesAsZip() {
         val uploadId = initUpload("zipped.txt", 5)
         sendChunk(uploadId, offset = 0, total = 5, data = "hello")
@@ -310,6 +335,69 @@ class LocalWebServerTest {
         assertEquals(404, response.code)
     }
 
+    @Test
+    fun exposesSharaConfig() {
+        startSharaServer()
+        val response = call("/api/shara/config")
+        assertEquals(200, response.code)
+        val json = JSONObject(String(response.body, Charsets.UTF_8))
+        assertEquals("CUSTOM", json.getString("preset"))
+        assertEquals(4, json.getInt("concurrency"))
+        assertEquals(4L * 1024L * 1024L, json.getLong("chunkSizeBytes"))
+        assertTrue(json.getBoolean("verifyChecksums"))
+        assertEquals("shara-core-cpp", json.getString("engine"))
+    }
+
+    @Test
+    fun acceptsChunkWithMatchingCrc32() {
+        startSharaServer()
+        val uploadId = initUpload("crc.txt", 5)
+        val chunk = sendChunk(
+            uploadId,
+            offset = 0,
+            total = 5,
+            data = "hello",
+            extraHeaders = mapOf("X-Chunk-CRC32" to crc32Hex("hello".toByteArray())),
+        )
+        assertEquals(200, chunk.code)
+        assertTrue(JSONObject(String(chunk.body, Charsets.UTF_8)).getBoolean("completed"))
+
+        val id = JSONArray(String(call("/api/files").body, Charsets.UTF_8))
+            .getJSONObject(0)
+            .getString("id")
+        assertEquals("hello", String(call("/api/download/$id").body, Charsets.UTF_8))
+    }
+
+    @Test
+    fun rejectsChunkWithBadCrc32WithoutCommitting() {
+        startSharaServer()
+        val uploadId = initUpload("bad-crc.txt", 5)
+        val chunk = sendChunk(
+            uploadId,
+            offset = 0,
+            total = 5,
+            data = "hello",
+            extraHeaders = mapOf("X-Chunk-CRC32" to "00000000"),
+        )
+        assertEquals(422, chunk.code)
+        assertEquals(0, statusOffset(uploadId))
+        assertEquals(0, JSONArray(String(call("/api/files").body, Charsets.UTF_8)).length())
+    }
+
+    @Test
+    fun returnsSha256WhenVerificationIsEnabled() {
+        startSharaServer()
+        val uploadId = initUpload("hashed.txt", 5)
+        val chunk = sendChunk(uploadId, offset = 0, total = 5, data = "hello")
+        assertEquals(200, chunk.code)
+        val json = JSONObject(String(chunk.body, Charsets.UTF_8))
+        assertTrue(json.getBoolean("completed"))
+        assertEquals(
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            json.getString("sha256"),
+        )
+    }
+
     private fun startServer(newAuth: AuthManager) {
         server.stop()
         server = LocalWebServer(
@@ -322,6 +410,38 @@ class LocalWebServerTest {
         )
         assertTrue(server.start())
     }
+
+    private fun startSharaServer() {
+        server.stop()
+        server = LocalWebServer(
+            context = context,
+            store = SharedFileStore(context),
+            requestedPort = 0,
+            hostName = { "test-host" },
+            storageInfoProvider = { StorageInfo(totalBytes = 1_000L, availableBytes = 400L) },
+            auth = AuthManager(InMemoryAuthSettings(AuthMode.OPEN)),
+            sharaConfigProvider = {
+                SharaServerConfig(
+                    preset = "CUSTOM",
+                    concurrency = 4,
+                    chunkSizeBytes = 4L * 1024L * 1024L,
+                    verifyChecksums = true,
+                )
+            },
+            crc32Provider = { bytes ->
+                CRC32().apply { update(bytes) }.value
+            },
+            sha256FileProvider = { file ->
+                MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            },
+        )
+        assertTrue(server.start())
+    }
+
+    private fun crc32Hex(data: ByteArray): String =
+        "%08x".format(CRC32().apply { update(data) }.value)
 
     private fun loginWithPin(pin: String): LoginResponse {
         val response = call(
@@ -352,7 +472,13 @@ class LocalWebServerTest {
         return JSONObject(String(response.body, Charsets.UTF_8)).getString("uploadId")
     }
 
-    private fun sendChunk(uploadId: String, offset: Long, total: Long, data: String): Response = call(
+    private fun sendChunk(
+        uploadId: String,
+        offset: Long,
+        total: Long,
+        data: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Response = call(
         "/api/upload/chunk",
         method = "POST",
         body = data.toByteArray(),
@@ -360,7 +486,7 @@ class LocalWebServerTest {
             "X-Upload-Id" to uploadId,
             "X-Chunk-Offset" to offset.toString(),
             "X-Total-Bytes" to total.toString(),
-        ),
+        ) + extraHeaders,
     )
 
     private fun statusOffset(uploadId: String): Long {
@@ -375,6 +501,8 @@ class LocalWebServerTest {
         val contentType: String?,
         val contentRange: String?,
         val setCookie: String?,
+        val chunkCrc: String?,
+        val etag: String?,
     )
 
     private fun call(
@@ -402,6 +530,8 @@ class LocalWebServerTest {
             contentType = connection.contentType,
             contentRange = connection.getHeaderField("Content-Range"),
             setCookie = connection.getHeaderField("Set-Cookie"),
+            chunkCrc = connection.getHeaderField("X-Chunk-CRC32"),
+            etag = connection.getHeaderField("ETag"),
         )
         connection.disconnect()
         return response

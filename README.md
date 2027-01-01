@@ -14,7 +14,8 @@ the platform APIs, which keeps the APK small and gives direct access to
 
 - Android 7.0 (API 24) or newer
 - Wi-Fi Direct support on the host phone
-- JDK 17 and Android SDK 35 to build
+- JDK 17, Android SDK 35, NDK `27.0.12077973` and CMake `3.22.1` to build
+- A C++17 compiler and CMake for the portable `shara-core` tests
 
 On Android 13+ allow notifications so the ongoing transfer notification and its
 **Stop** action stay visible. On Android 7–9 grant storage permission if you want
@@ -27,12 +28,26 @@ lazily from the **Media** tab and never blocks Wi-Fi Direct sharing.
 ./gradlew assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Gradle builds
+the JNI bridge and links the portable C++ core automatically; the Android SDK
+manager packages for NDK/CMake can be installed with:
+
+```bash
+sdkmanager "cmake;3.22.1" "ndk;27.0.12077973"
+```
 
 The HTTP API has Robolectric tests that exercise the real server over a socket:
 
 ```bash
 ./gradlew testDebugUnitTest
+```
+
+The portable core is tested independently of Android:
+
+```bash
+cmake -S shara-core -B shara-core/build -DCMAKE_BUILD_TYPE=Release
+cmake --build shara-core/build
+ctest --test-dir shara-core/build --output-on-failure
 ```
 
 Install it on a device with:
@@ -66,6 +81,62 @@ Release builds are not signed in CI; add a signing config before publishing.
 
 The local web server starts and stops with the Wi-Fi Direct group. It can also
 be toggled independently from the server switch.
+
+### Shara transfer engine
+
+The **Shara** card in the Share tab controls the segmented transfer engine. The
+implementation lives in the top-level `shara-core/` directory as a portable
+C++17 library with a C ABI and **no Android, Kotlin or JNI dependencies**. The
+Android app reaches it through a thin `app/src/main/cpp/shara_jni.cpp` bridge, so
+the same core can be reused by a future `LibreShare Lite` build.
+
+`shara-core` provides:
+
+- device-profile auto-tuning (`AUTO`, `ECO`, `BALANCED`, `TURBO`, `CUSTOM`) for
+  parallel stream count, chunk size and buffer size;
+- segment planning with inclusive byte ranges;
+- self-contained CRC32 and SHA-256, including streaming SHA-256;
+- a thread-safe scheduler with out-of-order completion, exponential-backoff
+  retries (up to three attempts), pause/resume/cancel, resume from completed
+  segments, live throughput and ETA.
+
+The app exposes the resolved configuration at `GET /api/shara/config`. The
+bundled web UI loads it after authentication and adopts the recommended
+concurrency, chunk size and verification flag; it works fully offline with no
+CDN or third-party JavaScript. Upload chunks include an `X-Chunk-CRC32` header
+when verification is enabled. The server validates it with the native core and
+returns `422 Unprocessable Entity` without committing a mismatched chunk; the
+browser retries only that chunk with backoff and shows a CRC/SHA-256 integrity
+indicator. When verification is enabled, the final chunk response also contains
+a `sha256` field for the completed file, and range downloads return an
+`X-Chunk-CRC32` header so the transfer runner can verify every piece before the
+scheduler accepts it.
+
+The web CRC32 helper is a small table-driven IEEE 802.3 implementation in
+`app/src/main/assets/web/crc32.js`. Its known-vector test can be run without a
+browser:
+
+```bash
+node app/src/test/js/crc32.test.js
+```
+
+Interrupted `SharaTransferRunner` downloads can be resumed across app restarts.
+Each transfer keeps an atomic `.shara.state` JSON record under
+`files/shara-transfers/` containing the source URL, destination, total/chunk
+size, verification flag, expected SHA-256, completed segment CRCs, remote
+ETag/size and timestamps. State is written to a temp file, fsynced and renamed
+after each segment; a new runner loads it, validates the partial file, remote
+ETag/size and configuration, then seeds the native scheduler with the completed
+segments so they are never downloaded again. A changed remote file or
+incompatible configuration restarts cleanly. `SharaTransferManager` exposes
+`listResumableTransfers()`, `resumeTransfer(id)` and `discardTransfer(id)` for UI
+wiring.
+
+**Run loopback self-test** stages a temporary 16 MiB payload, downloads it with
+multiple concurrent HTTP range requests through `SharaTransferRunner`, compares
+the SHA-256 digest with the original, and removes the temporary shared file and
+cache files afterwards. The result shows throughput, stream/chunk counts, the
+SHA-256 digest and **Integrity PASS/FAIL**.
 
 The app also has three tabs:
 
@@ -112,13 +183,14 @@ storage endpoints require a session unless **Open** mode is selected.
 | `GET` | `/api/auth/poll-approval` | Poll approval status |
 | `POST` | `/api/auth/logout` | Revoke the current session |
 | `GET` | `/api/storage` | Internal storage totals and free space |
+| `GET` | `/api/shara/config` | Resolved Shara preset, concurrency, chunk size and verification flag |
 | `GET` | `/api/files` | Shared file list |
 | `GET` | `/api/download/{id}` | Download one file (supports `Range`) |
 | `GET` | `/api/download-all` | Stream all files as a ZIP |
 | `GET`/`POST` | `/api/text` | Read or update shared text |
 | `POST` | `/api/upload/init` | Start a resumable upload |
 | `GET` | `/api/upload/status` | Committed byte offset |
-| `POST` | `/api/upload/chunk` | Upload a chunk (`X-Upload-Id`, `X-Chunk-Offset`, `X-Total-Bytes`) |
+| `POST` | `/api/upload/chunk` | Upload a chunk (`X-Upload-Id`, `X-Chunk-Offset`, `X-Total-Bytes`, optional `X-Chunk-CRC32`) |
 | `POST` | `/api/upload/cancel` | Cancel an upload |
 
 Uploads are written at their declared offset, so the four parallel chunks the
@@ -131,11 +203,18 @@ failed export never loses the file or breaks downloads.
 ## Project layout
 
 ```
+shara-core/              Portable C++17 Shara core (C ABI, no Android deps)
+├── include/              Public C headers
+├── src/                  Auto-tuner, scheduler, CRC32, SHA-256
+└── tests/                Host CTest suite
+
 app/src/main/
-├── assets/web/          Bundled browser UI (index.html, manifest, eruda)
+├── assets/web/          Bundled browser UI (index.html, crc32.js, manifest, eruda)
+├── cpp/                 JNI bridge + CMake integration for shara-core
 ├── java/com/m5devs/libreshare/
 │   ├── MainActivity.kt           Compose navigation, permissions, QR codes
 │   ├── MainViewModel.kt          Service binding, apps/media/storage state
+│   ├── shara/                    Native wrapper, runner, resume state, self-test
 │   ├── ShareForegroundService.kt Server/Wi-Fi lifecycle, locks, notification
 │   ├── SharePermissions.kt       Per-API runtime permission sets
 │   ├── auth/                     PIN/approval sessions, settings, rate limits
@@ -153,7 +232,8 @@ app/src/main/
 ## Notes and limitations
 
 - **LibreShare Lite (API 14) is not part of this codebase.** Only the main app
-  was migrated.
+  was migrated. `shara-core` is deliberately independent so a future Lite build
+  can link it without Compose or modern Android APIs.
 - The foreground service uses the `dataSync` type. Android 15+ may impose a
   time limit on `dataSync` foreground services; very long transfers should be
   watched in that version.
@@ -172,6 +252,9 @@ app/src/main/
 - The app catalog uses a narrow `<queries>` declaration for launcher activities
   instead of broad package visibility. Split APKs are not reconstructed; only
   the base APK is copied and the row explains this.
+- The Shara self-test requires the local web server to be running and uses an
+  in-process loopback session; it is not exposed as an HTTP endpoint. The test
+  temporarily adds a file to the shared list and removes it when finished.
 
 ## License
 

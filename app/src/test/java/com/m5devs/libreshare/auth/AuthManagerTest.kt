@@ -108,6 +108,17 @@ class AuthManagerTest {
     }
 
     @Test
+    fun localSessionIsValidAndRevocable() {
+        val session = auth.issueLocalSession("Shara self-test", "127.0.0.1")
+
+        assertNotNull(auth.validateSession(session.token))
+        assertEquals("Shara self-test", session.clientLabel)
+
+        auth.revokeSession(session.token)
+        assertNull(auth.validateSession(session.token))
+    }
+
+    @Test
     fun changingModeInvalidatesSessions() {
         val token = (auth.validatePin(auth.pin, "10.0.0.9") as PinResult.Success).token
 

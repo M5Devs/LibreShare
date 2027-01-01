@@ -253,6 +253,12 @@
     }
 
     .badge-accent { color: var(--cyan); font-weight: 600; }
+    .integrity-badge {
+      color: var(--text-dim); font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .integrity-badge.is-verified { color: var(--cyan); }
+    .integrity-badge.is-retry { color: #fbbf24; }
 
     .progress-bar-container {
       width: 100%; height: 8px;
@@ -548,6 +554,7 @@
     </main>
   </div>
 
+  <script src="/crc32.js"></script>
   <script>
     const lockScreen = document.getElementById('lock-screen');
     const appContent = document.getElementById('app-content');
@@ -671,6 +678,7 @@
         if (!response.ok) throw new Error('Failed to fetch files');
         const files = await response.json();
         showAppContent();
+        await loadSharaConfig();
         renderFileList(files);
       } catch (err) {
         console.error('Error fetching files:', err);
@@ -817,9 +825,39 @@
     }
 
 
-    const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MiB
-    const PARALLEL_CHUNKS = 4;
+    const DEFAULT_SHARA_CONFIG = Object.freeze({
+      concurrency: 4,
+      chunkSizeBytes: 16 * 1024 * 1024,
+      verifyChecksums: true,
+    });
+    const sharaConfig = { ...DEFAULT_SHARA_CONFIG };
+    let sharaConfigLoaded = false;
     const uploadTasks = new Map();
+
+    function positiveInteger(value, fallback) {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : fallback;
+    }
+
+    async function loadSharaConfig() {
+      if (sharaConfigLoaded) return;
+      try {
+        const response = await fetch('/api/shara/config');
+        if (response.ok) {
+          const data = await response.json();
+          sharaConfig.concurrency = Math.min(16, positiveInteger(data.concurrency, DEFAULT_SHARA_CONFIG.concurrency));
+          sharaConfig.chunkSizeBytes = Math.min(
+            32 * 1024 * 1024,
+            positiveInteger(data.chunkSizeBytes, DEFAULT_SHARA_CONFIG.chunkSizeBytes),
+          );
+          sharaConfig.verifyChecksums = data.verifyChecksums !== false;
+        }
+      } catch (e) {
+        console.warn('Shara config unavailable; using local defaults.', e);
+      } finally {
+        sharaConfigLoaded = true;
+      }
+    }
 
     const sessionState = {
       startTime: null,
@@ -917,6 +955,8 @@
         this.lastBytes = 0;
         this.smoothedSpeed = 0.0;
         this.etaSec = 0.0;
+        this.crcRetryCount = 0;
+        this.lastSha256 = null;
 
         const catInfo = getCategoryInfo(this.filename);
         this.category = catInfo.category;
@@ -949,6 +989,7 @@
               <span id="meta-size-${this.cardId}">0 B / ${formatBytes(this.totalBytes)}</span>
               <span class="badge-accent" id="meta-speed-${this.cardId}">⚡ 0 B/s</span>
               <span id="meta-eta-${this.cardId}">⏳ ~0s remaining</span>
+              <span class="integrity-badge" id="integrity-${this.cardId}" title="Integrity status">🛡️ CRC on</span>
             </div>
             <div class="upload-card-controls">
               <button class="btn-small btn-pause" id="btn-toggle-${this.cardId}">Pause ⏸️</button>
@@ -985,12 +1026,32 @@
         const sizeEl = this.card.querySelector(`#meta-size-${this.cardId}`);
         const speedEl = this.card.querySelector(`#meta-speed-${this.cardId}`);
         const etaEl = this.card.querySelector(`#meta-eta-${this.cardId}`);
+        const integrityEl = this.card.querySelector(`#integrity-${this.cardId}`);
 
         if (bar) bar.style.width = percent + '%';
         if (percentEl) percentEl.textContent = percent + '%';
         if (sizeEl) sizeEl.textContent = `${formatBytes(uploaded)} / ${formatBytes(this.totalBytes)}`;
         if (speedEl) speedEl.textContent = `⚡ ${formatSpeed(this.smoothedSpeed)}`;
         if (etaEl) etaEl.textContent = this.status === 'completed' ? `⏳ ~0s remaining` : `⏳ ${formatEta(this.etaSec)}`;
+        if (integrityEl) {
+          if (this.lastSha256) {
+            integrityEl.textContent = `✅ SHA-256 ${this.lastSha256}`;
+            integrityEl.title = this.lastSha256;
+            integrityEl.className = 'integrity-badge is-verified';
+          } else if (sharaConfig.verifyChecksums) {
+            integrityEl.textContent = this.crcRetryCount > 0
+              ? `🛡️ CRC retries: ${this.crcRetryCount}`
+              : '🛡️ CRC on';
+            integrityEl.title = 'Each chunk is verified with CRC32 before the host commits it.';
+            integrityEl.className = this.crcRetryCount > 0
+              ? 'integrity-badge is-retry'
+              : 'integrity-badge is-verified';
+          } else {
+            integrityEl.textContent = '⚪ CRC off';
+            integrityEl.title = 'Integrity verification is disabled on the host.';
+            integrityEl.className = 'integrity-badge';
+          }
+        }
 
         if (this.status === 'uploading') {
           this.toggleBtn.textContent = 'Pause ⏸️';
@@ -1059,12 +1120,12 @@
         this.lastBytes = this.currentOffset;
 
         while (this.currentOffset < this.totalBytes && this.status === 'uploading') {
-          // Take the next PARALLEL_CHUNKS chunks and send them together. Fewer
-          // round-trips and the server accepts them in any order.
+          // Take the next configured batch of chunks and send them together.
+          // Fewer round-trips and the server accepts them in any order.
           const batch = [];
           let batchOffset = this.currentOffset;
-          for (let i = 0; i < PARALLEL_CHUNKS && batchOffset < this.totalBytes; i++) {
-            const chunkEnd = Math.min(batchOffset + CHUNK_SIZE, this.totalBytes);
+          for (let i = 0; i < sharaConfig.concurrency && batchOffset < this.totalBytes; i++) {
+            const chunkEnd = Math.min(batchOffset + sharaConfig.chunkSizeBytes, this.totalBytes);
             batch.push({ start: batchOffset, end: chunkEnd });
             batchOffset = chunkEnd;
           }
@@ -1141,21 +1202,45 @@
       }
 
       async uploadChunkWithRetry(chunk, offset, total) {
-        for (let attempt = 0; attempt <= 3; attempt++) {
+        let crcAttempts = 0;
+        let transportAttempts = 0;
+        while (true) {
           if (this.status !== 'uploading') return false;
 
-          if (attempt > 0) {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            if (this.status !== 'uploading') return false;
+          const result = await this.sendChunkXhr(chunk, offset, total);
+          if (result.ok) {
+            if (result.sha256) this.lastSha256 = result.sha256;
+            this.updateUI();
+            return true;
           }
 
-          const success = await this.sendChunkXhr(chunk, offset, total);
-          if (success) return true;
+          if (result.status === 422) {
+            // The host rejected only this chunk's CRC. Retry just this chunk;
+            // the outer upload loop keeps every other chunk intact.
+            crcAttempts += 1;
+            this.crcRetryCount += 1;
+            this.updateUI();
+            if (crcAttempts >= 3) return false;
+            await new Promise((resolve) => setTimeout(resolve, 250 * crcAttempts));
+            continue;
+          }
+
+          transportAttempts += 1;
+          if (transportAttempts >= 3) return false;
+          await new Promise((resolve) => setTimeout(resolve, 1000 * transportAttempts));
         }
-        return false;
       }
 
-      sendChunkXhr(chunk, offset, total) {
+      async sendChunkXhr(chunk, offset, total) {
+        let crcHex = null;
+        if (sharaConfig.verifyChecksums) {
+          try {
+            crcHex = crc32Hex(new Uint8Array(await chunk.arrayBuffer()));
+          } catch (e) {
+            console.warn('Could not compute chunk CRC; sending without header.', e);
+          }
+        }
+
         return new Promise((resolve) => {
           const xhr = new XMLHttpRequest();
           this.activeXhrs.add(xhr);
@@ -1163,10 +1248,10 @@
 
           // Chunks run side by side, so a request only ever reports on its own
           // offset; the loop owns currentOffset.
-          const settle = (ok) => {
+          const settle = (result) => {
             this.activeXhrs.delete(xhr);
             this.inFlight.delete(offset);
-            resolve(ok);
+            resolve(result);
           };
 
           xhr.open('POST', '/api/upload/chunk', true);
@@ -1174,6 +1259,7 @@
           xhr.setRequestHeader('X-Chunk-Offset', offset.toString());
           xhr.setRequestHeader('X-Total-Bytes', total.toString());
           xhr.setRequestHeader('X-File-Name', encodeURIComponent(this.filename));
+          if (crcHex) xhr.setRequestHeader('X-Chunk-CRC32', crcHex);
 
           xhr.upload.onprogress = (e) => {
             if (!e.lengthComputable) return;
@@ -1184,9 +1270,17 @@
 
           // A 409 means the offset is outside the file: fail the chunk and let
           // the next attempt resync from the server instead of trusting it.
-          xhr.onload = () => settle(xhr.status === 200);
-          xhr.onerror = () => settle(false);
-          xhr.onabort = () => settle(false);
+          xhr.onload = () => {
+            let body = null;
+            try { body = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch (_) {}
+            settle({
+              ok: xhr.status === 200,
+              status: xhr.status,
+              sha256: body && typeof body.sha256 === 'string' ? body.sha256 : null,
+            });
+          };
+          xhr.onerror = () => settle({ ok: false, status: 0, sha256: null });
+          xhr.onabort = () => settle({ ok: false, status: 0, sha256: null });
 
           xhr.send(chunk);
         });

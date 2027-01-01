@@ -10,6 +10,8 @@ import com.m5devs.libreshare.auth.ApprovalRequestResult
 import com.m5devs.libreshare.auth.AuthManager
 import com.m5devs.libreshare.auth.PinResult
 import com.m5devs.libreshare.auth.SharedPreferencesAuthSettings
+import com.m5devs.libreshare.shara.SharaNative
+import com.m5devs.libreshare.shara.SharaServerConfig
 import com.m5devs.libreshare.storage.StorageInfo
 import com.m5devs.libreshare.storage.StorageInfoProvider
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -51,6 +54,16 @@ class LocalWebServer(
         StorageInfoProvider(context).snapshot()
     },
     private val auth: AuthManager = AuthManager(SharedPreferencesAuthSettings(context)),
+    private val sharaConfigProvider: () -> SharaServerConfig = {
+        SharaServerConfig(
+            preset = "AUTO",
+            concurrency = 4,
+            chunkSizeBytes = 4L * 1024L * 1024L,
+            verifyChecksums = false,
+        )
+    },
+    private val crc32Provider: (ByteArray) -> Long = { SharaNative.crc32(it) },
+    private val sha256FileProvider: (File) -> String? = { SharaNative.sha256File(it) },
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -164,6 +177,12 @@ class LocalWebServer(
                     exchange,
                     "application/manifest+json; charset=utf-8",
                 )
+                path == "/crc32.js" -> serveAsset(
+                    "crc32.js",
+                    request,
+                    exchange,
+                    "application/javascript; charset=utf-8",
+                )
                 path == "/eruda.min.js" -> {
                     if (BuildConfig.DEBUG) {
                         serveAsset("eruda.min.js", request, exchange, "application/javascript; charset=utf-8")
@@ -194,6 +213,19 @@ class LocalWebServer(
                     200,
                     storageInfoProvider().toJson(),
                 )
+                path == "/api/shara/config" -> {
+                    val config = sharaConfigProvider()
+                    sendJson(
+                        exchange,
+                        200,
+                        JSONObject()
+                            .put("preset", config.preset)
+                            .put("concurrency", config.concurrency)
+                            .put("chunkSizeBytes", config.chunkSizeBytes)
+                            .put("verifyChecksums", config.verifyChecksums)
+                            .put("engine", "shara-core-cpp"),
+                    )
+                }
                 path == "/api/download-all" -> sendDownloadAll(request, exchange)
                 path.startsWith("/api/download/") -> {
                     val id = Uri.decode(path.removePrefix("/api/download/"))
@@ -417,22 +449,70 @@ class LocalWebServer(
             return
         }
 
-        try {
-            val result = store.appendChunk(uploadId, offset, total, length, exchange.input)
-            sendJson(
-                exchange,
-                200,
-                JSONObject()
-                    .put("offset", result.offset)
-                    .put("total", result.total)
-                    .put("completed", result.completed),
-            )
-        } catch (e: OffsetMismatchException) {
+        val crcHeader = request.header("x-chunk-crc32")
+        val expectedCrc = crcHeader?.trim()?.removePrefix("0x")?.removePrefix("0X")?.toLongOrNull(16)
+        if (crcHeader != null && expectedCrc == null) {
             drain(exchange.input, length)
+            sendJson(exchange, 400, JSONObject().put("error", "Invalid X-Chunk-CRC32 header"))
+            return
+        }
+        if (expectedCrc != null && length > MAX_CRC_CHUNK_BYTES) {
+            drain(exchange.input, length)
+            sendJson(exchange, 413, JSONObject().put("error", "CRC-verified chunk is too large"))
+            return
+        }
+
+        var bodyConsumed = false
+        try {
+            val result = if (expectedCrc != null) {
+                bodyConsumed = true
+                val bytes = readExactBytes(exchange.input, length)
+                val actual = crc32Provider(bytes) and 0xFFFFFFFFL
+                if (actual != expectedCrc) {
+                    sendJson(
+                        exchange,
+                        422,
+                        JSONObject()
+                            .put("error", "CRC32 mismatch")
+                            .put("expected", expectedCrc)
+                            .put("actual", actual),
+                    )
+                    return
+                }
+                store.appendChunk(
+                    uploadId,
+                    offset,
+                    total,
+                    length,
+                    ByteArrayInputStream(bytes),
+                )
+            } else {
+                store.appendChunk(uploadId, offset, total, length, exchange.input)
+            }
+            val json = JSONObject()
+                .put("offset", result.offset)
+                .put("total", result.total)
+                .put("completed", result.completed)
+            if (result.completed) {
+                val verify = runCatching { sharaConfigProvider().verifyChecksums }.getOrDefault(false)
+                if (verify) {
+                    val completedFile = result.file?.let { File(it.path) }
+                    val sha256 = completedFile?.let {
+                        runCatching { sha256FileProvider(it) }.getOrNull()
+                    }
+                    if (!sha256.isNullOrEmpty()) json.put("sha256", sha256)
+                }
+            }
+            sendJson(exchange, 200, json)
+        } catch (e: OffsetMismatchException) {
+            if (!bodyConsumed) drain(exchange.input, length)
             sendJson(exchange, 409, JSONObject().put("offset", e.currentOffset))
         } catch (e: UploadTooLargeException) {
-            drain(exchange.input, length)
+            if (!bodyConsumed) drain(exchange.input, length)
             sendJson(exchange, 413, JSONObject().put("error", e.message))
+        } catch (e: IOException) {
+            if (!bodyConsumed) drain(exchange.input, length)
+            sendJson(exchange, 400, JSONObject().put("error", "Could not read chunk"))
         }
     }
 
@@ -459,9 +539,18 @@ class LocalWebServer(
             "Content-Length" to length.toString(),
             "Content-Disposition" to contentDisposition(shared.name),
             "Accept-Ranges" to "bytes",
+            "ETag" to "\"${shared.id}-${shared.size}-${shared.uploadedAt}\"",
             "X-Content-Type-Options" to "nosniff",
         )
-        if (range != null) headers["Content-Range"] = "bytes $start-$end/$total"
+        if (range != null) {
+            headers["Content-Range"] = "bytes $start-$end/$total"
+            val verify = runCatching { sharaConfigProvider().verifyChecksums }.getOrDefault(false)
+            if (verify) {
+                crc32ForRange(file, start, length)?.let { crc ->
+                    headers["X-Chunk-CRC32"] = "%08x".format(crc)
+                }
+            }
+        }
         writeHead(exchange, status, headers)
         exchange.responded = true
         if (request.method == "HEAD" || length == 0L) return
@@ -470,6 +559,23 @@ class LocalWebServer(
             if (start > 0) input.skipFully(start)
             copyStream(input, exchange.output, length)
         }
+    }
+
+    private fun crc32ForRange(file: File, start: Long, length: Long): Long? {
+        if (length <= 0L || length > MAX_CRC_HEADER_BYTES) return null
+        return runCatching {
+            file.inputStream().use { input ->
+                if (start > 0L) input.skipFully(start)
+                val bytes = ByteArray(length.toInt())
+                var offset = 0
+                while (offset < bytes.size) {
+                    val read = input.read(bytes, offset, bytes.size - offset)
+                    if (read < 0) break
+                    offset += read
+                }
+                crc32Provider(bytes.copyOf(offset)) and 0xFFFFFFFFL
+            }
+        }.getOrNull()
     }
 
     private fun sendDownloadAll(request: Request, exchange: Exchange) {
@@ -623,6 +729,20 @@ class LocalWebServer(
         )
     }
 
+    private fun readExactBytes(input: InputStream, length: Long): ByteArray {
+        if (length < 0L || length > Int.MAX_VALUE) {
+            throw IOException("Invalid chunk length")
+        }
+        val bytes = ByteArray(length.toInt())
+        var offset = 0
+        while (offset < bytes.size) {
+            val read = input.read(bytes, offset, bytes.size - offset)
+            if (read < 0) throw IOException("Unexpected end of chunk")
+            offset += read
+        }
+        return bytes
+    }
+
     private fun readJsonBody(length: Long?, input: InputStream): JSONObject? {
         if (length == null || length <= 0 || length > MAX_JSON_BODY_BYTES) return null
         val bytes = ByteArray(length.toInt())
@@ -757,6 +877,7 @@ class LocalWebServer(
         411 -> "Length Required"
         413 -> "Payload Too Large"
         416 -> "Range Not Satisfiable"
+        422 -> "Unprocessable Entity"
         429 -> "Too Many Requests"
         else -> "Internal Server Error"
     }
@@ -803,6 +924,8 @@ class LocalWebServer(
         private const val MAX_CONNECTIONS = 16
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_JSON_BODY_BYTES = 1024L * 1024L
+        private const val MAX_CRC_CHUNK_BYTES = 64L * 1024L * 1024L
+        private const val MAX_CRC_HEADER_BYTES = 32L * 1024L * 1024L
         private const val SOCKET_TIMEOUT_MS = 30_000
         private const val SESSION_COOKIE = "libreshare_session"
         private const val SESSION_MAX_AGE_SECONDS = 24 * 60 * 60

@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">LibreShare</string>
 
     <string name="status_idle">Idle</string>
@@ -127,4 +127,35 @@
         <item quantity="one">Added %1$d item to shared files</item>
         <item quantity="other">Added %1$d items to shared files</item>
     </plurals>
+
+    <string name="shara_title">Shara engine</string>
+    <string name="shara_subtitle">Adaptive segmented transfers powered by the portable C++ core.</string>
+    <string name="shara_badge">C++ CORE</string>
+    <string name="shara_profile" tools:ignore="PluralsCandidate">%1$d cores · %2$s RAM · %3$s · API %4$d</string>
+    <string name="shara_64bit">64-bit</string>
+    <string name="shara_32bit">32-bit</string>
+    <string name="shara_preset_auto">Auto</string>
+    <string name="shara_preset_eco">Eco</string>
+    <string name="shara_preset_balanced">Balanced</string>
+    <string name="shara_preset_turbo">Turbo</string>
+    <string name="shara_preset_custom">Custom</string>
+    <string name="shara_streams">Parallel streams</string>
+    <string name="shara_chunk">Chunk size</string>
+    <string name="shara_resolved" tools:ignore="PluralsCandidate">%1$d streams · %2$s chunks · %3$s buffers</string>
+    <string name="shara_custom_hint">Custom values are clamped by the C++ core.</string>
+    <string name="shara_verify">Verify per-piece and final SHA-256 checksums</string>
+    <string name="shara_self_test">Run loopback self-test</string>
+    <string name="shara_self_test_running">Running self-test…</string>
+    <string name="shara_self_test_hint">16 MiB segmented transfer over localhost; temporary files are removed.</string>
+    <string name="shara_self_test_requires_server">Start the local web server to run the self-test.</string>
+    <string name="shara_self_test_error">Self-test failed: %1$s</string>
+    <string name="shara_self_test_result" tools:ignore="PluralsCandidate">%1$s · %2$d streams · %3$d chunks · %4$s</string>
+    <string name="shara_self_test_speed">%1$s/s</string>
+    <string name="shara_sha256">SHA-256</string>
+    <string name="shara_integrity">Integrity</string>
+    <string name="shara_integrity_pass">PASS</string>
+    <string name="shara_integrity_fail">FAIL</string>
+    <string name="shara_core_error">C++ core unavailable: %1$s</string>
+    <string name="shara_stream_value">%1$d</string>
+    <string name="shara_chunk_value">%1$d MB</string>
 </resources>

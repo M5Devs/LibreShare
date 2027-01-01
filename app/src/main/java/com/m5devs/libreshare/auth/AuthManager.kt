@@ -195,6 +195,27 @@ class AuthManager(
         }
     }
 
+    /**
+     * Creates a session for an in-process feature such as the Shara self-test.
+     * This is never reachable over HTTP and is revoked by the caller.
+     */
+    fun issueLocalSession(clientLabel: String, clientIp: String): AuthSession {
+        synchronized(lock) {
+            val now = clock()
+            val token = newToken()
+            val session = AuthSession(
+                token = token,
+                clientLabel = clientLabel,
+                clientIp = clientIp,
+                createdAt = now,
+                lastSeenAt = now,
+            )
+            sessions[token] = session
+            publishLocked()
+            return session
+        }
+    }
+
     fun validateSession(token: String): AuthSession? {
         synchronized(lock) {
             val session = sessions[token] ?: return null

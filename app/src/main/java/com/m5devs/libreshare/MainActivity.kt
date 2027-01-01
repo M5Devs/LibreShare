@@ -86,6 +86,7 @@ import com.m5devs.libreshare.ui.AppsScreen
 import com.m5devs.libreshare.ui.LibreShareTheme
 import com.m5devs.libreshare.ui.MediaScreen
 import com.m5devs.libreshare.ui.SecurityCard
+import com.m5devs.libreshare.ui.SharaCard
 import com.m5devs.libreshare.ui.StorageCard
 import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.Dispatchers
@@ -266,6 +267,10 @@ private fun ShareTab(
     val addingFiles by viewModel.addingFiles.collectAsStateWithLifecycle()
     val storageInfo by viewModel.storageInfo.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val sharaState by viewModel.sharaUiState.collectAsStateWithLifecycle()
+    val sharaSelfTestRunning by viewModel.sharaSelfTestRunning.collectAsStateWithLifecycle()
+    val sharaSelfTestResult by viewModel.sharaSelfTestResult.collectAsStateWithLifecycle()
+    val sharaSelfTestError by viewModel.sharaSelfTestError.collectAsStateWithLifecycle()
 
     val clipboard = LocalClipboardManager.current
     val copiedMessage = stringResource(R.string.copied)
@@ -297,6 +302,18 @@ private fun ShareTab(
             onDeny = viewModel::denyRequest,
             onRevokeSession = viewModel::revokeSession,
             onRevokeAll = viewModel::revokeAllSessions,
+        )
+        SharaCard(
+            state = sharaState,
+            selfTestRunning = sharaSelfTestRunning,
+            selfTestResult = sharaSelfTestResult,
+            selfTestError = sharaSelfTestError,
+            canSelfTest = serverRunning,
+            onPresetChange = viewModel::setSharaPreset,
+            onConcurrencyChange = viewModel::setSharaConcurrency,
+            onChunkBytesChange = viewModel::setSharaChunkBytes,
+            onVerifyChange = viewModel::setSharaVerifyChecksums,
+            onRunSelfTest = viewModel::runSharaSelfTest,
         )
 
         Button(
