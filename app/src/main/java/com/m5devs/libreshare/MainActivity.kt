@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,14 +30,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PermMedia
+import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +63,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -61,6 +71,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -84,6 +96,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.m5devs.libreshare.discovery.NearbyPeer
 import com.m5devs.libreshare.media.MediaCategory
@@ -95,13 +108,20 @@ import com.m5devs.libreshare.qr.QrCodes
 import com.m5devs.libreshare.qr.WifiQr
 import com.m5devs.libreshare.server.SharedFile
 import com.m5devs.libreshare.ui.AppsScreen
-import com.m5devs.libreshare.ui.LibreShareTheme
+
 import com.m5devs.libreshare.ui.MediaScreen
 import com.m5devs.libreshare.ui.QrScannerDialog
 import com.m5devs.libreshare.ui.RadarPulse
 import com.m5devs.libreshare.ui.SecurityCard
 import com.m5devs.libreshare.ui.SharaCard
 import com.m5devs.libreshare.ui.StorageCard
+import com.m5devs.libreshare.ui.theme.CardHeading
+import com.m5devs.libreshare.ui.theme.IconBadge
+import com.m5devs.libreshare.ui.theme.LibreFilterChip
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.LibreShareTheme
+import com.m5devs.libreshare.ui.theme.StatusPill
+import com.m5devs.libreshare.ui.theme.SurfaceCard
 import com.m5devs.libreshare.wifi.WifiDirectState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,6 +129,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import com.m5devs.libreshare.export.FileOpener
 import com.m5devs.libreshare.ui.RoomScreen
+import com.m5devs.libreshare.ui.theme.libreTextFieldColors
 
 class MainActivity : ComponentActivity() {
 
@@ -273,12 +294,60 @@ private fun LibreShareScreen(
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
 
+    val headerIcon = when (selectedTab) {
+        1 -> Icons.Outlined.Apps
+        2 -> Icons.Outlined.PermMedia
+        3 -> Icons.AutoMirrored.Outlined.Chat
+        else -> Icons.Outlined.Share
+    }
+    val navColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = LibreShareColors.PrimaryBright,
+        selectedTextColor = LibreShareColors.PrimaryBright,
+        indicatorColor = LibreShareColors.Primary.copy(alpha = 0.18f),
+        unselectedIconColor = LibreShareColors.TextMuted,
+        unselectedTextColor = LibreShareColors.TextMuted,
+    )
+
     Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(LibreShareColors.Background, LibreShareColors.BackgroundDeep),
+                ),
+            ),
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
+                navigationIcon = {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 16.dp)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(LibreShareColors.Primary.copy(alpha = 0.15f))
+                            .border(
+                                1.dp,
+                                LibreShareColors.Primary.copy(alpha = 0.40f),
+                                CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = headerIcon,
+                            contentDescription = null,
+                            tint = LibreShareColors.Primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                },
                 title = {
                     Text(
-                        stringResource(
+                        text = stringResource(
                             when (selectedTab) {
                                 1 -> R.string.apps_title
                                 2 -> R.string.media_title
@@ -286,36 +355,48 @@ private fun LibreShareScreen(
                                 else -> R.string.app_name
                             },
                         ),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 18.sp,
+                            letterSpacing = (-0.3).sp,
+                        ),
+                        color = LibreShareColors.TextPrimary,
                     )
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = Color(0xFF0D182A),
+                tonalElevation = 0.dp,
+            ) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_share)) },
+                    colors = navColors,
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_apps)) },
+                    colors = navColors,
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_media)) },
+                    colors = navColors,
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) },
                     label = { Text(stringResource(R.string.tab_room)) },
+                    colors = navColors,
                 )
             }
         },
@@ -515,14 +596,18 @@ private fun ShareTab(
             enabled = if (isLan) true else state !is WifiDirectState.Starting,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(54.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = if (sharingActive) {
                 ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
+                    containerColor = LibreShareColors.Danger,
+                    contentColor = Color.White,
                 )
             } else {
-                ButtonDefaults.buttonColors()
+                ButtonDefaults.buttonColors(
+                    containerColor = LibreShareColors.Primary,
+                    contentColor = Color.White,
+                )
             },
         ) {
             Text(
@@ -581,7 +666,8 @@ private fun ShareTab(
         Text(
             text = stringResource(R.string.hint_connect),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = LibreShareColors.TextMuted,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
     }
 
@@ -605,22 +691,22 @@ private fun ShareTab(
 
 @Composable
 private fun ModeSelector(mode: NetworkMode, onModeChange: (NetworkMode) -> Unit) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.mode_title),
-                style = MaterialTheme.typography.titleMedium,
+            CardHeading(
+                title = stringResource(R.string.mode_title),
+                icon = Icons.Outlined.Wifi,
             )
             Row(
-                modifier = Modifier.padding(top = 10.dp),
+                modifier = Modifier.padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
+                LibreFilterChip(
                     selected = mode == NetworkMode.WIFI_DIRECT,
                     onClick = { onModeChange(NetworkMode.WIFI_DIRECT) },
                     label = { Text(stringResource(R.string.mode_wifi_direct)) },
                 )
-                FilterChip(
+                LibreFilterChip(
                     selected = mode == NetworkMode.LAN,
                     onClick = { onModeChange(NetworkMode.LAN) },
                     label = { Text(stringResource(R.string.mode_lan)) },
@@ -630,8 +716,8 @@ private fun ModeSelector(mode: NetworkMode, onModeChange: (NetworkMode) -> Unit)
                 Text(
                     text = stringResource(R.string.mode_lan_detail),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
+                    color = LibreShareColors.TextSecondary,
+                    modifier = Modifier.padding(top = 10.dp),
                 )
             }
         }
@@ -645,48 +731,48 @@ private fun NearbyDevicesCard(
     onToggle: (Boolean) -> Unit,
     onOpen: (NearbyPeer) -> Unit,
 ) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.nearby_title),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = stringResource(R.string.nearby_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = enabled, onCheckedChange = onToggle)
-            }
+            CardHeading(
+                title = stringResource(R.string.nearby_title),
+                subtitle = stringResource(R.string.nearby_hint),
+                icon = Icons.Outlined.Devices,
+                accent = LibreShareColors.Accent,
+                trailing = { Switch(checked = enabled, onCheckedChange = onToggle) },
+            )
             when {
                 !enabled -> Text(
                     text = stringResource(R.string.nearby_off),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                     modifier = Modifier.padding(top = 10.dp),
                 )
                 peers.isEmpty() -> Text(
                     text = stringResource(R.string.nearby_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                     modifier = Modifier.padding(top = 10.dp),
                 )
                 else -> peers.forEach { peer ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp),
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LibreShareColors.SurfaceHigh.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = peer.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = peer.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = LibreShareColors.TextPrimary,
+                            )
                             Text(
                                 text = peer.url,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = LibreShareColors.TextSecondary,
                                 fontFamily = FontFamily.Monospace,
                             )
                         }
@@ -707,17 +793,13 @@ private fun ConnectCard(
     onScanQr: () -> Unit,
     onConnect: () -> Unit,
 ) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.connect_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = stringResource(R.string.connect_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+            CardHeading(
+                title = stringResource(R.string.connect_title),
+                subtitle = stringResource(R.string.connect_hint),
+                icon = Icons.Outlined.Link,
+                accent = LibreShareColors.Accent,
             )
             OutlinedTextField(
                 value = address,
@@ -728,6 +810,8 @@ private fun ConnectCard(
                 label = { Text(stringResource(R.string.manual_address_label)) },
                 placeholder = { Text(stringResource(R.string.manual_address_hint)) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = libreTextFieldColors(),
             )
             Row(
                 modifier = Modifier.padding(top = 10.dp),
@@ -891,7 +975,7 @@ private fun StatusCard(
             serverRunning && lanIp != null -> StatusAppearance(
                 label = stringResource(R.string.status_active),
                 detail = stringResource(R.string.status_lan_active_detail),
-                color = Color(0xFF34D399),
+                color = LibreShareColors.Success,
                 active = true,
             )
             serverRunning -> StatusAppearance(
@@ -921,7 +1005,7 @@ private fun StatusCard(
             is WifiDirectState.Active -> StatusAppearance(
                 label = stringResource(R.string.status_active),
                 detail = stringResource(R.string.status_active_detail),
-                color = Color(0xFF34D399),
+                color = LibreShareColors.Success,
                 active = serverRunning,
             )
             is WifiDirectState.Error -> StatusAppearance(
@@ -932,35 +1016,62 @@ private fun StatusCard(
         }
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    SurfaceCard(
+        brush = Brush.linearGradient(
+            listOf(
+                appearance.color.copy(alpha = 0.17f),
+                LibreShareColors.Surface,
+                LibreShareColors.Surface.copy(alpha = 0.94f),
+            ),
         ),
+        borderColor = appearance.color.copy(alpha = 0.34f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (appearance.busy) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Box(
+                    modifier = Modifier.size(76.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.5.dp,
+                        color = appearance.color,
+                    )
+                }
             } else {
-                RadarPulse(active = appearance.active, color = appearance.color)
+                RadarPulse(
+                    active = appearance.active,
+                    color = appearance.color,
+                    size = 104.dp,
+                )
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = appearance.label,
                     style = MaterialTheme.typography.titleMedium,
-                    color = appearance.color,
+                    color = LibreShareColors.TextPrimary,
                 )
                 Text(
                     text = appearance.detail,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
+                    modifier = Modifier.padding(top = 3.dp),
                 )
             }
+            StatusPill(
+                label = when {
+                    appearance.busy -> stringResource(R.string.status_starting)
+                    appearance.active -> stringResource(R.string.status_active)
+                    else -> stringResource(R.string.status_idle)
+                },
+                color = appearance.color,
+            )
         }
     }
 }
@@ -973,18 +1084,18 @@ private fun ConnectionCard(
     url: String,
     onCopy: (String) -> Unit,
 ) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.connection_title),
-                style = MaterialTheme.typography.titleMedium,
+            CardHeading(
+                title = stringResource(R.string.connection_title),
+                icon = Icons.Outlined.WifiTethering,
             )
             if (mode == NetworkMode.LAN) {
                 Text(
                     text = stringResource(R.string.mode_lan_detail),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    color = LibreShareColors.TextSecondary,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             } else {
                 InfoRow(stringResource(R.string.label_network), ssid.orEmpty(), onCopy)
@@ -1008,17 +1119,13 @@ private fun QrCodesCard(
     onRegenerate: () -> Unit,
 ) {
     var showPairing by rememberSaveable { mutableStateOf(false) }
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.qr_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = stringResource(R.string.qr_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+            CardHeading(
+                title = stringResource(R.string.qr_title),
+                subtitle = stringResource(R.string.qr_hint),
+                icon = Icons.Outlined.QrCode,
+                accent = LibreShareColors.Accent,
             )
             Spacer(Modifier.height(16.dp))
             if (ssid != null) {
@@ -1150,23 +1257,31 @@ private fun InfoRow(label: String, value: String, onCopy: (String) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp),
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(LibreShareColors.SurfaceHigh.copy(alpha = 0.52f))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextMuted,
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyLarge,
+                color = LibreShareColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
             )
         }
         IconButton(onClick = { onCopy(value) }) {
-            Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.action_copy))
+            Icon(
+                Icons.Outlined.ContentCopy,
+                contentDescription = stringResource(R.string.action_copy),
+                tint = LibreShareColors.TextSecondary,
+            )
         }
     }
 }
@@ -1178,26 +1293,19 @@ private fun ServerCard(
     error: String?,
     onToggle: (Boolean) -> Unit,
 ) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.server_title),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = if (running) {
-                            stringResource(R.string.server_running, port)
-                        } else {
-                            stringResource(R.string.server_stopped)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = running, onCheckedChange = onToggle)
-            }
+            CardHeading(
+                title = stringResource(R.string.server_title),
+                subtitle = if (running) {
+                    stringResource(R.string.server_running, port)
+                } else {
+                    stringResource(R.string.server_stopped)
+                },
+                icon = Icons.Outlined.Dns,
+                accent = if (running) LibreShareColors.Success else LibreShareColors.TextMuted,
+                trailing = { Switch(checked = running, onCheckedChange = onToggle) },
+            )
             if (error != null) {
                 Text(
                     text = error,
@@ -1217,24 +1325,18 @@ private fun FilesCard(
     showStorageHint: Boolean,
     onAddFiles: () -> Unit,
 ) {
-    Card {
+    SurfaceCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.files_title),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = pluralStringResource(R.plurals.files_count, files.size, files.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = onAddFiles) {
-                    Text(stringResource(R.string.action_add_files))
-                }
-            }
+            CardHeading(
+                title = stringResource(R.string.files_title),
+                subtitle = pluralStringResource(R.plurals.files_count, files.size, files.size),
+                icon = Icons.AutoMirrored.Outlined.InsertDriveFile,
+                trailing = {
+                    TextButton(onClick = onAddFiles) {
+                        Text(stringResource(R.string.action_add_files))
+                    }
+                },
+            )
 
             if (showStorageHint) {
                 Text(
@@ -1257,7 +1359,7 @@ private fun FilesCard(
                 Text(
                     text = stringResource(R.string.files_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextMuted,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             } else {
@@ -1290,31 +1392,32 @@ private fun FileRow(file: SharedFile) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.InsertDriveFile,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        IconBadge(
+            icon = Icons.AutoMirrored.Outlined.InsertDriveFile,
+            tint = LibreShareColors.Primary,
+            size = 38.dp,
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = file.name,
                 style = MaterialTheme.typography.bodyMedium,
+                color = LibreShareColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = Formatter.formatShortFileSize(context, file.size),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
             )
             if (exportStatus != null) {
                 Text(
                     text = exportStatus,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (file.exportError != null) {
-                        MaterialTheme.colorScheme.error
+                        LibreShareColors.Danger
                     } else {
-                        MaterialTheme.colorScheme.primary
+                        LibreShareColors.Success
                     },
                 )
             }

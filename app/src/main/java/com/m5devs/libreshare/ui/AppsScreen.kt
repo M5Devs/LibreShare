@@ -18,11 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -44,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import com.m5devs.libreshare.R
 import com.m5devs.libreshare.apps.AppEntry
 import com.m5devs.libreshare.storage.StorageFormat
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.IconBadge
+import com.m5devs.libreshare.ui.theme.SurfaceCard
+import com.m5devs.libreshare.ui.theme.libreTextFieldColors
 
 @Composable
 fun AppsScreen(
@@ -62,39 +63,53 @@ fun AppsScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        SurfaceCard(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(14.dp),
+        ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                shape = RoundedCornerShape(14.dp),
+                colors = libreTextFieldColors(),
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = LibreShareColors.TextSecondary,
+                    )
+                },
                 placeholder = { Text(stringResource(R.string.apps_search_hint)) },
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
+                    .padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = stringResource(R.string.apps_show_system),
                     style = MaterialTheme.typography.bodyMedium,
+                    color = LibreShareColors.TextSecondary,
                 )
                 Switch(checked = includeSystem, onCheckedChange = onIncludeSystemChange)
             }
             Text(
                 text = pluralStringResource(R.plurals.apps_count, filtered.size, filtered.size),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                color = LibreShareColors.TextMuted,
+                modifier = Modifier.padding(top = 4.dp),
             )
             if (loading) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
+                    color = LibreShareColors.Primary,
+                    trackColor = LibreShareColors.SurfaceHigh,
                 )
             }
         }
@@ -103,7 +118,7 @@ fun AppsScreen(
             Text(
                 text = stringResource(R.string.apps_empty),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextMuted,
                 modifier = Modifier.padding(16.dp),
             )
         } else {
@@ -111,11 +126,11 @@ fun AppsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(filtered, key = { it.packageName }) { entry ->
                     AppRow(entry = entry, onShare = onShare)
-                    HorizontalDivider()
                 }
             }
         }
@@ -126,49 +141,43 @@ fun AppsScreen(
 private fun AppRow(entry: AppEntry, onShare: (AppEntry) -> Unit) {
     val systemTag = stringResource(R.string.apps_system_tag)
     val splitTag = stringResource(R.string.apps_split_tag)
-    ListItem(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onShare(entry) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        leadingContent = {
-            Box(
-                modifier = Modifier.size(44.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val icon = entry.icon
-                if (icon != null) {
-                    Image(
-                        bitmap = icon.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Android,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+    SurfaceCard(onClick = { onShare(entry) }, contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val icon = entry.icon
+            if (icon != null) {
+                Image(
+                    bitmap = icon.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp)),
+                )
+            } else {
+                IconBadge(
+                    icon = Icons.Outlined.Android,
+                    tint = LibreShareColors.Success,
+                    size = 44.dp,
+                )
             }
-        },
-        headlineContent = {
-            Text(
-                text = entry.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = LibreShareColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = buildString {
                         append(entry.packageName)
                         if (entry.versionName.isNotBlank()) append(" • ").append(entry.versionName)
                     },
                     style = MaterialTheme.typography.bodySmall,
+                    color = LibreShareColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -179,18 +188,16 @@ private fun AppRow(entry: AppEntry, onShare: (AppEntry) -> Unit) {
                         if (entry.splitCount > 0) append(" • ").append(splitTag)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextMuted,
                 )
                 if (entry.splitCount > 0) {
                     Text(
                         text = stringResource(R.string.apps_split_note),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        color = LibreShareColors.Warning,
                     )
                 }
             }
-        },
-        trailingContent = {
             TextButton(onClick = { onShare(entry) }) {
                 Icon(
                     imageVector = Icons.Outlined.Share,
@@ -202,6 +209,6 @@ private fun AppRow(entry: AppEntry, onShare: (AppEntry) -> Unit) {
                     modifier = Modifier.padding(start = 4.dp),
                 )
             }
-        },
-    )
+        }
+    }
 }

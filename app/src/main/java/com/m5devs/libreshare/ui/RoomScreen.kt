@@ -16,19 +16,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +54,14 @@ import com.m5devs.libreshare.transfer.ActiveTransfer
 import com.m5devs.libreshare.transfer.TransferDirection
 import com.m5devs.libreshare.transfer.TransferStatus
 import java.util.Locale
+import com.m5devs.libreshare.ui.theme.SectionHeading
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.GradientProgressBar
+import com.m5devs.libreshare.ui.theme.LibreFilterChip
+import com.m5devs.libreshare.ui.theme.StatusPill
+import com.m5devs.libreshare.ui.theme.IconBadge
+import com.m5devs.libreshare.ui.theme.SurfaceCard
+import com.m5devs.libreshare.ui.theme.libreTextFieldColors
 
 private enum class FileFilter {
     ALL,
@@ -131,17 +137,17 @@ fun RoomScreen(
                         .padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterChip(
+                    LibreFilterChip(
                         selected = filter == FileFilter.ALL,
                         onClick = { filterIndex = FileFilter.ALL.ordinal },
                         label = { Text(stringResource(R.string.room_filter_all)) },
                     )
-                    FilterChip(
+                    LibreFilterChip(
                         selected = filter == FileFilter.RECEIVED,
                         onClick = { filterIndex = FileFilter.RECEIVED.ordinal },
                         label = { Text(stringResource(R.string.room_filter_received)) },
                     )
-                    FilterChip(
+                    LibreFilterChip(
                         selected = filter == FileFilter.SHARED,
                         onClick = { filterIndex = FileFilter.SHARED.ordinal },
                         label = { Text(stringResource(R.string.room_filter_shared)) },
@@ -189,23 +195,18 @@ fun RoomScreen(
 
 @Composable
 private fun SectionHeader(title: String, trailing: String? = null) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        if (trailing != null) {
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    SectionHeading(
+        title = title,
+        trailing = trailing?.let {
+            {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LibreShareColors.TextSecondary,
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -213,7 +214,7 @@ private fun EmptyHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = LibreShareColors.TextSecondary,
         modifier = Modifier.padding(vertical = 4.dp),
     )
 }
@@ -222,15 +223,15 @@ private fun EmptyHint(text: String) {
 private fun TransferCard(transfer: ActiveTransfer) {
     val statusColor = when (transfer.status) {
         TransferStatus.ACTIVE -> MaterialTheme.colorScheme.primary
-        TransferStatus.COMPLETED -> MaterialTheme.colorScheme.tertiary
-        TransferStatus.FAILED -> MaterialTheme.colorScheme.error
+        TransferStatus.COMPLETED -> LibreShareColors.Success
+        TransferStatus.FAILED -> LibreShareColors.Danger
     }
     val directionColor = if (transfer.direction == TransferDirection.INCOMING) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.secondary
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    SurfaceCard {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -268,17 +269,13 @@ private fun TransferCard(transfer: ActiveTransfer) {
                 Text(
                     text = "${(transfer.fraction * 100).toInt()}%",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                 )
             }
             if (transfer.status == TransferStatus.ACTIVE) {
-                LinearProgressIndicator(
-                    progress = { transfer.fraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                GradientProgressBar(
+                    progress = transfer.fraction,
+                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
             Text(
@@ -289,14 +286,14 @@ private fun TransferCard(transfer: ActiveTransfer) {
                     StorageFormat.bytes(transfer.speedBytesPerSec),
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
                 modifier = Modifier.padding(top = 6.dp),
             )
             if (transfer.status == TransferStatus.ACTIVE && transfer.etaSeconds > 0L) {
                 Text(
                     text = stringResource(R.string.transfer_eta, formatDuration(transfer.etaSeconds)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                 )
             }
             val crcLabel = when {
@@ -308,9 +305,9 @@ private fun TransferCard(transfer: ActiveTransfer) {
                 text = stringResource(crcLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (transfer.crcVerified) {
-                    MaterialTheme.colorScheme.tertiary
+                    LibreShareColors.Success
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    LibreShareColors.TextSecondary
                 },
                 modifier = Modifier.padding(top = 2.dp),
             )
@@ -318,7 +315,7 @@ private fun TransferCard(transfer: ActiveTransfer) {
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = LibreShareColors.Danger,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -328,22 +325,12 @@ private fun TransferCard(transfer: ActiveTransfer) {
 
 @Composable
 private fun StatusBadge(text: String, color: Color) {
-    Surface(
-        color = color.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-    }
+    StatusPill(label = text, color = color)
 }
 
 @Composable
 private fun MessageCard(message: TextMessage, onCopyText: (String) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    SurfaceCard {
         Row(
             modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -383,11 +370,17 @@ private fun FileHistoryCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    SurfaceCard {
         Row(
             modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconBadge(
+                icon = Icons.AutoMirrored.Outlined.InsertDriveFile,
+                tint = LibreShareColors.Primary,
+                size = 38.dp,
+            )
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = file.name,
@@ -398,7 +391,7 @@ private fun FileHistoryCard(
                 Text(
                     text = "${StorageFormat.bytes(file.size)} · ${originLabel(file.origin)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -425,31 +418,37 @@ private fun FileHistoryCard(
 @Composable
 private fun MessageComposer(onSendText: (String) -> Unit) {
     var draft by rememberSaveable { mutableStateOf("") }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    SurfaceCard(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(10.dp),
     ) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it },
-            modifier = Modifier.weight(1f),
-            placeholder = { Text(stringResource(R.string.room_message_hint)) },
-            maxLines = 3,
-        )
-        Button(
-            onClick = {
-                val text = draft.trim()
-                if (text.isNotEmpty()) {
-                    onSendText(text)
-                    draft = ""
-                }
-            },
-            enabled = draft.isNotBlank(),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.room_send))
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(stringResource(R.string.room_message_hint)) },
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                colors = libreTextFieldColors(),
+            )
+            Button(
+                onClick = {
+                    val text = draft.trim()
+                    if (text.isNotEmpty()) {
+                        onSendText(text)
+                        draft = ""
+                    }
+                },
+                enabled = draft.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(stringResource(R.string.room_send))
+            }
         }
     }
 }

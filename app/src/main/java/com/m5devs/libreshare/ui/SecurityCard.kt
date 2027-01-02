@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +22,10 @@ import androidx.compose.ui.unit.sp
 import com.m5devs.libreshare.R
 import com.m5devs.libreshare.auth.AuthMode
 import com.m5devs.libreshare.auth.AuthSnapshot
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.LibreFilterChip
+import com.m5devs.libreshare.ui.theme.CardHeading
+import com.m5devs.libreshare.ui.theme.SurfaceCard
 
 @Composable
 fun SecurityCard(
@@ -35,18 +39,18 @@ fun SecurityCard(
     onRevokeAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    SurfaceCard(modifier = modifier) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.security_title),
-                style = MaterialTheme.typography.titleMedium,
+            CardHeading(
+                title = stringResource(R.string.security_title),
+                icon = Icons.Outlined.Security,
             )
             Row(
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AuthMode.values().forEach { mode ->
-                    FilterChip(
+                    LibreFilterChip(
                         selected = state.mode == mode,
                         onClick = { onModeChange(mode) },
                         label = { Text(modeLabel(mode)) },
@@ -68,7 +72,7 @@ fun SecurityCard(
                 AuthMode.OPEN -> Text(
                     text = stringResource(R.string.security_open_hint),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = LibreShareColors.Danger,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -88,7 +92,7 @@ private fun PinSection(pin: String, onCopy: () -> Unit, onRegenerate: () -> Unit
     Text(
         text = stringResource(R.string.security_pin_label),
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = LibreShareColors.TextSecondary,
         modifier = Modifier.padding(top = 12.dp),
     )
     Row(
@@ -100,6 +104,7 @@ private fun PinSection(pin: String, onCopy: () -> Unit, onRegenerate: () -> Unit
             style = MaterialTheme.typography.headlineMedium,
             fontFamily = FontFamily.Monospace,
             letterSpacing = 4.sp,
+            color = LibreShareColors.PrimaryBright,
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onCopy, enabled = pin.isNotEmpty()) {
@@ -112,7 +117,7 @@ private fun PinSection(pin: String, onCopy: () -> Unit, onRegenerate: () -> Unit
     Text(
         text = stringResource(R.string.security_pin_hint),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = LibreShareColors.TextSecondary,
     )
 }
 
@@ -125,7 +130,7 @@ private fun ApprovalSection(
     Text(
         text = stringResource(R.string.security_approval_hint),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = LibreShareColors.TextSecondary,
         modifier = Modifier.padding(top = 8.dp),
     )
     Text(
@@ -137,7 +142,7 @@ private fun ApprovalSection(
         Text(
             text = stringResource(R.string.security_no_pending),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = LibreShareColors.TextSecondary,
             modifier = Modifier.padding(top = 4.dp),
         )
     } else {
@@ -156,7 +161,7 @@ private fun ApprovalSection(
                     Text(
                         text = request.clientIp,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = LibreShareColors.TextSecondary,
                     )
                 }
                 TextButton(onClick = { onApprove(request.id) }) {
@@ -192,7 +197,7 @@ private fun SessionsSection(
                     state.sessions.size,
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
             )
         }
         TextButton(
@@ -206,7 +211,7 @@ private fun SessionsSection(
         Text(
             text = stringResource(R.string.security_no_sessions),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = LibreShareColors.TextSecondary,
             modifier = Modifier.padding(top = 4.dp),
         )
     } else {
@@ -225,7 +230,7 @@ private fun SessionsSection(
                     Text(
                         text = session.clientIp,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = LibreShareColors.TextSecondary,
                     )
                 }
                 TextButton(onClick = { onRevokeSession(session.token) }) {

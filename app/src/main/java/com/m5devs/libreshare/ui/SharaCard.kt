@@ -11,11 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -34,6 +33,11 @@ import com.m5devs.libreshare.shara.SharaPreset
 import com.m5devs.libreshare.shara.SharaSelfTestResult
 import com.m5devs.libreshare.shara.SharaUiState
 import kotlin.math.roundToInt
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.LibreFilterChip
+import com.m5devs.libreshare.ui.theme.StatusPill
+import com.m5devs.libreshare.ui.theme.CardHeading
+import com.m5devs.libreshare.ui.theme.SurfaceCard
 
 @Composable
 fun SharaCard(
@@ -65,34 +69,19 @@ fun SharaCard(
     val bufferBytes = resolved?.bufferSizeBytes ?: state.customBufferBytes
     val chunkMb = (chunkBytes / MIB).coerceIn(1L, 32L).toInt()
 
-    Card(modifier = modifier.fillMaxWidth()) {
+    SurfaceCard(modifier = modifier) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.shara_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(
-                        text = stringResource(R.string.shara_badge),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            CardHeading(
+                title = stringResource(R.string.shara_title),
+                subtitle = stringResource(R.string.shara_subtitle),
+                icon = Icons.Outlined.Speed,
+                accent = LibreShareColors.Accent,
+                trailing = {
+                    StatusPill(
+                        label = stringResource(R.string.shara_badge),
+                        color = LibreShareColors.Primary,
                     )
-                }
-            }
-            Text(
-                text = stringResource(R.string.shara_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+                },
             )
             Text(
                 text = stringResource(
@@ -105,7 +94,7 @@ fun SharaCard(
                     state.deviceProfile.apiLevel,
                 ),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
                 modifier = Modifier.padding(top = 8.dp),
             )
 
@@ -113,7 +102,7 @@ fun SharaCard(
                 Text(
                     text = stringResource(R.string.shara_core_error, error),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = LibreShareColors.Danger,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -126,7 +115,7 @@ fun SharaCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SharaPreset.entries.forEach { preset ->
-                    FilterChip(
+                    LibreFilterChip(
                         selected = state.preset == preset,
                         onClick = { onPresetChange(preset) },
                         label = { Text(presetLabel(preset)) },
@@ -142,14 +131,14 @@ fun SharaCard(
                     Formatter.formatFileSize(context, bufferBytes),
                 ),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
                 modifier = Modifier.padding(top = 8.dp),
             )
             if (custom) {
                 Text(
                     text = stringResource(R.string.shara_custom_hint),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                 )
             }
 
@@ -215,7 +204,7 @@ fun SharaCard(
                     if (canSelfTest) R.string.shara_self_test_hint else R.string.shara_self_test_requires_server,
                 ),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextSecondary,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -223,7 +212,7 @@ fun SharaCard(
                 Text(
                     text = stringResource(R.string.shara_self_test_error, error),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = LibreShareColors.Danger,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -246,7 +235,7 @@ fun SharaCard(
                         Formatter.formatFileSize(context, result.throughputBytesPerSec),
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                 )
                 Text(
                     text = stringResource(R.string.shara_sha256),
@@ -277,9 +266,9 @@ fun SharaCard(
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (result.integrityPass) {
-                            MaterialTheme.colorScheme.primary
+                            LibreShareColors.Success
                         } else {
-                            MaterialTheme.colorScheme.error
+                            LibreShareColors.Danger
                         },
                     )
                 }

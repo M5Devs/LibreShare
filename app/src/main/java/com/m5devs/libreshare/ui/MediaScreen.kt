@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -33,16 +35,10 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -68,6 +64,9 @@ import com.m5devs.libreshare.media.MediaCategory
 import com.m5devs.libreshare.media.MediaItem
 import com.m5devs.libreshare.media.MediaThumbnailLoader
 import com.m5devs.libreshare.storage.StorageFormat
+import com.m5devs.libreshare.ui.theme.LibreShareColors
+import com.m5devs.libreshare.ui.theme.LibreFilterChip
+import com.m5devs.libreshare.ui.theme.SurfaceCard
 
 @Composable
 fun MediaScreen(
@@ -85,28 +84,37 @@ fun MediaScreen(
     var gridMode by rememberSaveable { mutableStateOf(true) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        SurfaceCard(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            MediaCategory.entries.forEach { entry ->
-                FilterChip(
-                    selected = entry == category,
-                    onClick = { onCategorySelected(entry) },
-                    label = { Text(mediaLabel(entry)) },
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { gridMode = !gridMode }) {
-                Icon(
-                    imageVector = if (gridMode) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
-                    contentDescription = stringResource(
-                        if (gridMode) R.string.media_show_list else R.string.media_show_grid,
-                    ),
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MediaCategory.entries.forEach { entry ->
+                    LibreFilterChip(
+                        selected = entry == category,
+                        onClick = { onCategorySelected(entry) },
+                        label = { Text(mediaLabel(entry)) },
+                    )
+                }
+                IconButton(onClick = { gridMode = !gridMode }) {
+                    Icon(
+                        imageVector = if (gridMode) {
+                            Icons.AutoMirrored.Outlined.ViewList
+                        } else {
+                            Icons.Outlined.GridView
+                        },
+                        contentDescription = stringResource(
+                            if (gridMode) R.string.media_show_list else R.string.media_show_grid,
+                        ),
+                        tint = LibreShareColors.TextSecondary,
+                    )
+                }
             }
         }
 
@@ -117,18 +125,20 @@ fun MediaScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
+                    color = LibreShareColors.Primary,
+                    trackColor = LibreShareColors.SurfaceHigh,
                 )
                 Text(
                     text = stringResource(R.string.media_loading),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LibreShareColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
             items.isEmpty() -> Text(
                 text = stringResource(R.string.media_empty),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LibreShareColors.TextMuted,
                 modifier = Modifier.padding(16.dp),
             )
             else -> {
@@ -136,9 +146,9 @@ fun MediaScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         gridItems(items, key = { it.id }) { item ->
                             val checked = item.id in selectedIds
@@ -158,7 +168,8 @@ fun MediaScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(bottom = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(items, key = { it.id }) { item ->
                             val checked = item.id in selectedIds
@@ -173,35 +184,38 @@ fun MediaScreen(
                                     }
                                 },
                             )
-                            HorizontalDivider()
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                SurfaceCard(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Text(
-                        text = if (selectedIds.isEmpty()) {
-                            stringResource(R.string.media_selected_none)
-                        } else {
-                            stringResource(R.string.media_share_selected, selectedIds.size)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Button(
-                        enabled = selectedIds.isNotEmpty(),
-                        onClick = {
-                            onShare(items.filter { it.id in selectedIds })
-                            selectedIds = emptySet()
-                        },
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(stringResource(R.string.media_share_selected, selectedIds.size))
+                        Text(
+                            text = if (selectedIds.isEmpty()) {
+                                stringResource(R.string.media_selected_none)
+                            } else {
+                                stringResource(R.string.media_share_selected, selectedIds.size)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LibreShareColors.TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Button(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                onShare(items.filter { it.id in selectedIds })
+                                selectedIds = emptySet()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Text(stringResource(R.string.media_share_selected, selectedIds.size))
+                        }
                     }
                 }
             }
@@ -211,17 +225,13 @@ fun MediaScreen(
 
 @Composable
 private fun MediaGridCell(item: MediaItem, checked: Boolean, onToggle: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    val borderColor = if (checked) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = if (checked) LibreShareColors.Primary else LibreShareColors.Border
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(LibreShareColors.SurfaceHigh)
             .border(if (checked) 2.dp else 1.dp, borderColor, shape)
             .clickable(onClick = onToggle),
         contentAlignment = Alignment.Center,
@@ -235,12 +245,12 @@ private fun MediaGridCell(item: MediaItem, checked: Boolean, onToggle: () -> Uni
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                    .background(LibreShareColors.Primary.copy(alpha = 0.18f)),
             )
             Icon(
                 imageVector = Icons.Filled.CheckCircle,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = LibreShareColors.Primary,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
@@ -258,17 +268,21 @@ private fun MediaRow(item: MediaItem, checked: Boolean, onToggle: () -> Unit) {
         item.dateAdded * 1000L,
         DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
     )
-    ListItem(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        leadingContent = {
+    SurfaceCard(
+        onClick = onToggle,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+        borderColor = if (checked) LibreShareColors.Primary else LibreShareColors.Border,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(LibreShareColors.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 MediaThumbnail(
@@ -277,29 +291,27 @@ private fun MediaRow(item: MediaItem, checked: Boolean, onToggle: () -> Unit) {
                     iconSize = 22.dp,
                 )
             }
-        },
-        headlineContent = {
-            Text(
-                text = item.displayName,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = {
-            Text(
-                text = stringResource(
-                    R.string.media_item_meta,
-                    StorageFormat.bytes(item.sizeBytes),
-                    date,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        trailingContent = {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = LibreShareColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.media_item_meta,
+                        StorageFormat.bytes(item.sizeBytes),
+                        date,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LibreShareColors.TextSecondary,
+                )
+            }
             Checkbox(checked = checked, onCheckedChange = { onToggle() })
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -337,7 +349,7 @@ private fun MediaThumbnail(
             Icon(
                 imageVector = mediaIcon(item.category),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = LibreShareColors.TextSecondary,
                 modifier = Modifier.size(iconSize),
             )
         }
@@ -352,24 +364,22 @@ private fun mediaIcon(category: MediaCategory) = when (category) {
 
 @Composable
 private fun PermissionDeniedCard(onRetry: () -> Unit, onOpenPicker: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
+    SurfaceCard(
+        modifier = Modifier.padding(16.dp),
+        containerColor = LibreShareColors.Danger.copy(alpha = 0.10f),
+        borderColor = LibreShareColors.Danger.copy(alpha = 0.38f),
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column {
             Text(
                 text = stringResource(R.string.media_permission_title),
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = LibreShareColors.TextPrimary,
             )
             Text(
                 text = stringResource(R.string.media_permission_body),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = LibreShareColors.TextSecondary,
                 modifier = Modifier.padding(top = 4.dp),
             )
             Row(
