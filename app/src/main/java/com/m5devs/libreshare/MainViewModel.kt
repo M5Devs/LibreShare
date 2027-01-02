@@ -30,6 +30,7 @@ import com.m5devs.libreshare.storage.StorageInfo
 import com.m5devs.libreshare.storage.StorageInfoProvider
 import com.m5devs.libreshare.wifi.WifiDirectState
 import com.m5devs.libreshare.server.TextMessage
+import com.m5devs.libreshare.server.TextSource
 import com.m5devs.libreshare.transfer.ActiveTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -108,6 +110,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val messages: StateFlow<List<TextMessage>> = _service
         .flatMapLatest { it?.messages ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val _seenMessageIds = MutableStateFlow<Set<String>>(emptySet())
+
+    val unreadMessages: StateFlow<Int> = combine(messages, _seenMessageIds) { list, seen ->
+        list.count { it.source == TextSource.BROWSER && it.id !in seen }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val addingFiles: StateFlow<Boolean> = _service
         .flatMapLatest { it?.addingFiles ?: flowOf(false) }
@@ -221,6 +228,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteFile(id: String) {
         _service.value?.removeSharedFile(id)
+    }
+
+    fun markMessagesSeen() {
+        _seenMessageIds.value = messages.value
+            .filter { it.source == TextSource.BROWSER }
+            .map { it.id }
+            .toSet()
     }
 
     fun sendText(text: String) {

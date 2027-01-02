@@ -1,10 +1,14 @@
 package com.m5devs.libreshare.ui.theme
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -27,6 +34,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,12 +44,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.m5devs.libreshare.R
+import com.m5devs.libreshare.network.NetworkMode
 
 /** Rounded 18 dp surface with the hairline border and raised slate fill. */
 @Composable
@@ -270,6 +284,138 @@ fun GradientDot(color: Color, size: Dp = 8.dp) {
             .clip(CircleShape)
             .background(SolidColor(color)),
     )
+}
+
+/** Bold gradient button with a subtle press scale. */
+@Composable
+fun GradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: List<Color> = listOf(LibreShareColors.Primary, LibreShareColors.Accent),
+    icon: ImageVector? = null,
+    contentColor: Color = Color.White,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        label = "gradient-button-scale",
+    )
+    val fill = if (enabled) colors else listOf(LibreShareColors.SurfaceHigh, LibreShareColors.SurfaceHigh)
+    Row(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(fill), RoundedCornerShape(18.dp))
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) contentColor else LibreShareColors.TextMuted,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = text,
+            color = if (enabled) contentColor else LibreShareColors.TextMuted,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Two-segment Wi-Fi Direct / LAN control used on Receive and Settings. */
+@Composable
+fun NetworkModePill(
+    mode: NetworkMode,
+    onModeChange: (NetworkMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(LibreShareColors.SurfaceHigh)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        NetworkModeSegment(
+            selected = mode == NetworkMode.WIFI_DIRECT,
+            label = stringResource(R.string.mode_wifi_direct),
+            icon = Icons.Outlined.Wifi,
+            modifier = Modifier.weight(1f),
+            onClick = { onModeChange(NetworkMode.WIFI_DIRECT) },
+        )
+        NetworkModeSegment(
+            selected = mode == NetworkMode.LAN,
+            label = stringResource(R.string.mode_lan),
+            icon = Icons.Outlined.Lan,
+            modifier = Modifier.weight(1f),
+            onClick = { onModeChange(NetworkMode.LAN) },
+        )
+    }
+}
+
+@Composable
+private fun NetworkModeSegment(
+    selected: Boolean,
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val fill = if (selected) {
+        Modifier.background(
+            Brush.linearGradient(listOf(LibreShareColors.Primary, LibreShareColors.Accent)),
+            CircleShape,
+        )
+    } else {
+        Modifier
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .then(fill)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) Color.White else LibreShareColors.TextMuted,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = if (selected) Color.White else LibreShareColors.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** Filled 14 dp field with the old theme's transparent resting border. */

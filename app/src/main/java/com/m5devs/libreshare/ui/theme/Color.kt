@@ -17,6 +17,17 @@ object LibreShareColors {
     val GlowPrimary = Color(0x668B5CF6)
     val GlowAccent = Color(0x4406B6D4)
 
+    val SendStart = Color(0xFF2563EB)
+    val SendEnd = Color(0xFF06B6D4)
+    val ReceiveStart = Color(0xFF0D9488)
+    val ReceiveEnd = Color(0xFF22C55E)
+
+    val AppsTile = Color(0xFF3B82F6)
+    val PhotosTile = Color(0xFFEC4899)
+    val VideosTile = Color(0xFF8B5CF6)
+    val AudioTile = Color(0xFFF59E0B)
+    val FilesTile = Color(0xFF06B6D4)
+
     val Success = Color(0xFF22C55E)
     val Warning = Color(0xFFF59E0B)
     val Danger = Color(0xFFEF4444)

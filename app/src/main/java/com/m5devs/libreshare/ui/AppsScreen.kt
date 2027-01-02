@@ -17,14 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +51,8 @@ fun AppsScreen(
     loading: Boolean,
     includeSystem: Boolean,
     onIncludeSystemChange: (Boolean) -> Unit,
-    onShare: (AppEntry) -> Unit,
+    selectedPackages: Set<String>,
+    onToggle: (AppEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -130,7 +130,11 @@ fun AppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(filtered, key = { it.packageName }) { entry ->
-                    AppRow(entry = entry, onShare = onShare)
+                    AppRow(
+                        entry = entry,
+                        selected = entry.packageName in selectedPackages,
+                        onToggle = onToggle,
+                    )
                 }
             }
         }
@@ -138,10 +142,14 @@ fun AppsScreen(
 }
 
 @Composable
-private fun AppRow(entry: AppEntry, onShare: (AppEntry) -> Unit) {
+private fun AppRow(entry: AppEntry, selected: Boolean, onToggle: (AppEntry) -> Unit) {
     val systemTag = stringResource(R.string.apps_system_tag)
     val splitTag = stringResource(R.string.apps_split_tag)
-    SurfaceCard(onClick = { onShare(entry) }, contentPadding = PaddingValues(12.dp)) {
+    SurfaceCard(
+        onClick = { onToggle(entry) },
+        contentPadding = PaddingValues(12.dp),
+        borderColor = if (selected) LibreShareColors.Primary else LibreShareColors.Border,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -198,17 +206,10 @@ private fun AppRow(entry: AppEntry, onShare: (AppEntry) -> Unit) {
                     )
                 }
             }
-            TextButton(onClick = { onShare(entry) }) {
-                Icon(
-                    imageVector = Icons.Outlined.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.apps_share),
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggle(entry) },
+            )
         }
     }
 }

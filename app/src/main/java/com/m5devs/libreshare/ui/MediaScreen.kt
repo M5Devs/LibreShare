@@ -6,20 +6,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -56,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,7 +63,6 @@ import com.m5devs.libreshare.media.MediaItem
 import com.m5devs.libreshare.media.MediaThumbnailLoader
 import com.m5devs.libreshare.storage.StorageFormat
 import com.m5devs.libreshare.ui.theme.LibreShareColors
-import com.m5devs.libreshare.ui.theme.LibreFilterChip
 import com.m5devs.libreshare.ui.theme.SurfaceCard
 
 @Composable
@@ -74,34 +71,29 @@ fun MediaScreen(
     items: List<MediaItem>,
     loading: Boolean,
     permissionDenied: Boolean,
-    onCategorySelected: (MediaCategory) -> Unit,
     onRetry: () -> Unit,
     onOpenPicker: () -> Unit,
-    onShare: (List<MediaItem>) -> Unit,
+    selectedIds: Set<Long>,
+    onToggle: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedIds by remember(category) { mutableStateOf(emptySet<Long>()) }
     var gridMode by rememberSaveable { mutableStateOf(true) }
 
     Column(modifier = modifier.fillMaxSize()) {
         SurfaceCard(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MediaCategory.entries.forEach { entry ->
-                    LibreFilterChip(
-                        selected = entry == category,
-                        onClick = { onCategorySelected(entry) },
-                        label = { Text(mediaLabel(entry)) },
-                    )
-                }
+                Text(
+                    text = pluralStringResource(R.plurals.media_count, items.size, items.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LibreShareColors.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
                 IconButton(onClick = { gridMode = !gridMode }) {
                     Icon(
                         imageVector = if (gridMode) {
@@ -155,13 +147,7 @@ fun MediaScreen(
                             MediaGridCell(
                                 item = item,
                                 checked = checked,
-                                onToggle = {
-                                    selectedIds = if (checked) {
-                                        selectedIds - item.id
-                                    } else {
-                                        selectedIds + item.id
-                                    }
-                                },
+                                onToggle = { onToggle(item) },
                             )
                         }
                     }
@@ -176,45 +162,8 @@ fun MediaScreen(
                             MediaRow(
                                 item = item,
                                 checked = checked,
-                                onToggle = {
-                                    selectedIds = if (checked) {
-                                        selectedIds - item.id
-                                    } else {
-                                        selectedIds + item.id
-                                    }
-                                },
+                                onToggle = { onToggle(item) },
                             )
-                        }
-                    }
-                }
-                SurfaceCard(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (selectedIds.isEmpty()) {
-                                stringResource(R.string.media_selected_none)
-                            } else {
-                                stringResource(R.string.media_share_selected, selectedIds.size)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LibreShareColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        Button(
-                            enabled = selectedIds.isNotEmpty(),
-                            onClick = {
-                                onShare(items.filter { it.id in selectedIds })
-                                selectedIds = emptySet()
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text(stringResource(R.string.media_share_selected, selectedIds.size))
                         }
                     }
                 }
@@ -395,11 +344,4 @@ private fun PermissionDeniedCard(onRetry: () -> Unit, onOpenPicker: () -> Unit) 
             }
         }
     }
-}
-
-@Composable
-private fun mediaLabel(category: MediaCategory): String = when (category) {
-    MediaCategory.IMAGES -> stringResource(R.string.media_images)
-    MediaCategory.VIDEOS -> stringResource(R.string.media_videos)
-    MediaCategory.AUDIO -> stringResource(R.string.media_audio)
 }
